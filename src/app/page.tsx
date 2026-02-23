@@ -1,65 +1,190 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { usePolling } from "@/hooks/use-polling";
+import { AgentCard } from "@/components/agents/agent-card";
+import { JobCard } from "@/components/cron/job-card";
+import { StatusDot } from "@/components/shared/status-dot";
+import { RelativeTime } from "@/components/shared/relative-time";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardSkeleton } from "@/components/shared/loading-skeleton";
+import type { CronJob } from "@/lib/types";
+
+interface AgentData {
+  id: string;
+  name: string;
+  model: string;
+  sessionCount: number;
+  channel?: { type: string; accountId: string };
+}
+
+interface CronJobsData {
+  jobs: CronJob[];
+}
+
+interface GatewayStatus {
+  online: boolean;
+  port: number;
+  mode?: string;
+}
+
+interface ConfigData {
+  model: string;
+  modelAlias: string;
+  gatewayPort: number;
+  gatewayMode: string;
+  agents: { id: string; name: string }[];
+  cronJobCount: number;
+  memoryBackend: string;
+}
+
+export default function DashboardPage() {
+  const { data: agents, isLoading: agentsLoading } = usePolling<AgentData[]>(
+    "/api/agents",
+    30000
+  );
+  const { data: cronData, isLoading: cronLoading } = usePolling<CronJobsData>(
+    "/api/cron/jobs",
+    30000
+  );
+  const { data: gateway } = usePolling<GatewayStatus>(
+    "/api/gateway/status",
+    15000
+  );
+  const { data: config } = usePolling<ConfigData>("/api/config", 60000);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">Dashboard</h1>
+        <p className="text-muted-foreground text-sm">
+          OpenClaw Multi-Agent System
+        </p>
+      </div>
+
+      {/* System Status */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm font-medium uppercase tracking-wider text-muted-foreground">
+            System Status
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap gap-6">
+            <div className="flex items-center gap-2">
+              <StatusDot
+                status={gateway?.online ? "ok" : "offline"}
+                pulse={gateway?.online}
+              />
+              <span className="text-sm">
+                Gateway :{gateway?.port || "..."}
+              </span>
+            </div>
+            {config && (
+              <>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Model:</span>
+                  <Badge variant="secondary" className="font-mono text-xs">
+                    {config.modelAlias}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Agents:</span>
+                  <span>{config.agents.length}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Cron jobs:</span>
+                  <span>{config.cronJobCount}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-muted-foreground">Memory:</span>
+                  <span>{config.memoryBackend}</span>
+                </div>
+              </>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Agents */}
+      <section>
+        <h2 className="text-lg font-semibold mb-4">Agents</h2>
+        {agentsLoading ? (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <CardSkeleton />
+            <CardSkeleton />
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {agents?.map((agent) => (
+              <AgentCard key={agent.id} {...agent} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Cron Jobs + Recent Activity */}
+      <div className="grid gap-8 lg:grid-cols-2">
+        <section>
+          <h2 className="text-lg font-semibold mb-4">Cron Jobs</h2>
+          {cronLoading ? (
+            <div className="space-y-4">
+              <CardSkeleton />
+              <CardSkeleton />
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              {cronData?.jobs?.map((job) => (
+                <JobCard key={job.id} job={job} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold mb-4">Recent Activity</h2>
+          <Card>
+            <CardContent className="p-0">
+              <div className="divide-y">
+                {cronData?.jobs
+                  ?.filter((j) => j.state.lastRunAtMs)
+                  .sort(
+                    (a, b) =>
+                      (b.state.lastRunAtMs || 0) - (a.state.lastRunAtMs || 0)
+                  )
+                  .map((job) => (
+                    <div
+                      key={job.id}
+                      className="flex items-center gap-3 px-4 py-3"
+                    >
+                      <StatusDot
+                        status={
+                          job.state.lastStatus === "ok" ? "ok" : "error"
+                        }
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm truncate">{job.name}</p>
+                        <RelativeTime
+                          timestamp={job.state.lastRunAtMs || 0}
+                        />
+                      </div>
+                      <Badge
+                        variant={
+                          job.state.lastStatus === "ok"
+                            ? "secondary"
+                            : "destructive"
+                        }
+                        className="text-xs"
+                      >
+                        {job.state.lastStatus}
+                      </Badge>
+                    </div>
+                  ))}
+              </div>
+            </CardContent>
+          </Card>
+        </section>
+      </div>
     </div>
   );
 }
