@@ -14,6 +14,7 @@ const NAV_ITEMS = [
   { href: "/schedule", label: "Planbord", icon: "calendar" },
   { href: "/team", label: "Team", icon: "users" },
   { href: "/agents", label: "Agents", icon: "bot" },
+  { href: "/yield", label: "Yield", icon: "zap" },
   { href: "/cron", label: "Cron Jobs", icon: "clock" },
   { href: "/memory", label: "Memory", icon: "brain" },
   { href: "/skills", label: "Skills", icon: "wrench" },
@@ -93,6 +94,11 @@ const ICON_MAP: Record<string, React.ReactNode> = {
       <circle cx="9" cy="7" r="4" />
       <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
       <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
+  zap: (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
     </svg>
   ),
   calendar: (

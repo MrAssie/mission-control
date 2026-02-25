@@ -103,4 +103,36 @@ export default defineSchema({
     .index("by_topic", ["topic"])
     .index("by_relevance", ["relevance"])
     .index("by_read", ["read"]),
+
+  holdings: defineTable({
+    ticker: v.string(),
+    yahooTicker: v.string(),
+    name: v.string(),
+    isin: v.optional(v.string()),
+    type: v.union(v.literal("stock"), v.literal("etf")),
+    exchange: v.string(),
+    currency: v.union(v.literal("USD"), v.literal("EUR")),
+    quantity: v.number(),
+    avgPrice: v.number(),
+    notes: v.optional(v.string()),
+  })
+    .index("by_type", ["type"])
+    .index("by_ticker", ["ticker"]),
+
+  yield_alerts: defineTable({
+    ticker: v.string(),
+    holdingId: v.optional(v.id("holdings")),
+    condition: v.union(
+      v.literal("above"),
+      v.literal("below"),
+      v.literal("pct_change_up"),
+      v.literal("pct_change_down")
+    ),
+    threshold: v.number(),
+    enabled: v.boolean(),
+    lastTriggered: v.optional(v.number()),
+    message: v.optional(v.string()),
+  })
+    .index("by_ticker", ["ticker"])
+    .index("by_enabled", ["enabled"]),
 });

@@ -11,6 +11,7 @@
 import type * as content from "../content.js";
 import type * as http from "../http.js";
 import type * as newsfeed from "../newsfeed.js";
+import type * as portfolio from "../portfolio.js";
 import type * as tasks from "../tasks.js";
 
 import type {
@@ -23,6 +24,7 @@ declare const fullApi: ApiFromModules<{
   content: typeof content;
   http: typeof http;
   newsfeed: typeof newsfeed;
+  portfolio: typeof portfolio;
   tasks: typeof tasks;
 }>;
 
