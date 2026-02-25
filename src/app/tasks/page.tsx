@@ -90,9 +90,9 @@ function TasksContent() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">
+          <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">
             Taken
           </h1>
           <p className="text-muted-foreground text-sm">
@@ -147,14 +147,15 @@ function TasksContent() {
             >
               <path d="M12 5v14M5 12h14" />
             </svg>
-            Nieuwe taak
+            <span className="hidden sm:inline">Nieuwe taak</span>
+            <span className="sm:hidden">Nieuw</span>
           </Button>
         </div>
       </div>
 
       {/* Stats */}
       {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
           <StatCard label="Totaal" value={stats.total} />
           <StatCard label="Open" value={stats.open} color="text-blue-400" />
           <StatCard label="Bezig" value={stats.inProgress} color="text-amber-400" />
@@ -166,14 +167,14 @@ function TasksContent() {
 
       {/* Filters (only in list view) */}
       {viewMode === "list" && (
-        <div className="flex gap-2">
+        <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
           {(
             ["active", "all", "open", "in_progress", "done", "cancelled"] as FilterStatus[]
           ).map((s) => (
             <button
               key={s}
               onClick={() => setFilterStatus(s)}
-              className={`px-3 py-1.5 text-sm rounded-md transition-colors ${
+              className={`px-3 py-1.5 text-sm rounded-md transition-colors whitespace-nowrap flex-shrink-0 ${
                 filterStatus === s
                   ? "bg-violet-500/20 text-violet-300 border border-violet-500/40"
                   : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
@@ -439,9 +440,9 @@ function StatCard({
   color?: string;
 }) {
   return (
-    <div className="rounded-lg border border-border/30 bg-card px-4 py-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`text-2xl font-bold ${color || "text-foreground"}`}>
+    <div className="rounded-lg border border-border/30 bg-card px-3 py-2 sm:px-4 sm:py-3">
+      <p className="text-[10px] sm:text-xs text-muted-foreground">{label}</p>
+      <p className={`text-xl sm:text-2xl font-bold ${color || "text-foreground"}`}>
         {value}
       </p>
     </div>
@@ -491,124 +492,168 @@ function TaskRow({
   return (
     <div className="group">
       <div
-        className={`flex items-center gap-4 rounded-lg border bg-card px-4 py-3 transition-all hover:border-violet-500/30 ${
+        className={`rounded-lg border bg-card px-3 py-3 sm:px-4 transition-all hover:border-violet-500/30 ${
           task.status === "done" || task.status === "cancelled"
             ? "opacity-60"
             : ""
         }`}
       >
-        {/* Status toggle */}
-        <button
-          onClick={() => onStatusChange(nextStatus[task.status])}
-          className={`flex-shrink-0 h-5 w-5 rounded-full border-2 transition-all ${
-            task.status === "done"
-              ? "bg-emerald-500 border-emerald-500"
-              : task.status === "in_progress"
-                ? "border-amber-500 bg-amber-500/30"
-                : "border-muted-foreground/40 hover:border-violet-400"
-          }`}
-          title={`${statusConf.label} → ${STATUS_CONFIG[nextStatus[task.status]].label}`}
-        >
-          {task.status === "done" && (
-            <svg
-              className="h-full w-full text-white p-0.5"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={3}
-            >
-              <path d="M5 13l4 4L19 7" />
-            </svg>
-          )}
-        </button>
-
-        {/* Priority dot */}
-        <div
-          className={`flex-shrink-0 h-2 w-2 rounded-full ${prioConf.dot}`}
-          title={prioConf.label}
-        />
-
-        {/* Content */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span
-              className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}
-            >
-              {task.name}
-            </span>
-            {task.labels?.map((label) => (
-              <Badge
-                key={label}
-                variant="outline"
-                className="text-[10px] px-1.5 py-0"
-              >
-                {label}
-              </Badge>
-            ))}
-          </div>
-          {task.description && (
-            <p className="text-xs text-muted-foreground truncate mt-0.5">
-              {task.description}
-            </p>
-          )}
-        </div>
-
-        {/* Meta */}
-        <div className="flex items-center gap-3 flex-shrink-0">
-          {task.assignee && (
-            <span className="text-xs text-muted-foreground">
-              {task.assignee === "marten" ? "Marten" : task.assignee}
-            </span>
-          )}
-          {task.source && (
-            <Badge variant="outline" className="text-[10px]">
-              {SOURCE_LABELS[task.source] || task.source}
-            </Badge>
-          )}
-          {task.dueDate && (
-            <span className="text-xs text-muted-foreground font-mono">
-              {task.dueDate}
-            </span>
-          )}
-          <Badge
-            className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}
+        {/* Top row: status toggle + name + desktop meta */}
+        <div className="flex items-start gap-3">
+          {/* Status toggle */}
+          <button
+            onClick={() => onStatusChange(nextStatus[task.status])}
+            className={`flex-shrink-0 mt-0.5 h-5 w-5 rounded-full border-2 transition-all ${
+              task.status === "done"
+                ? "bg-emerald-500 border-emerald-500"
+                : task.status === "in_progress"
+                  ? "border-amber-500 bg-amber-500/30"
+                  : "border-muted-foreground/40 hover:border-violet-400"
+            }`}
+            title={`${statusConf.label} → ${STATUS_CONFIG[nextStatus[task.status]].label}`}
           >
-            {statusConf.label}
-          </Badge>
+            {task.status === "done" && (
+              <svg
+                className="h-full w-full text-white p-0.5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={3}
+              >
+                <path d="M5 13l4 4L19 7" />
+              </svg>
+            )}
+          </button>
 
-          {/* Actions */}
-          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              onClick={onEdit}
-              className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground"
-              title="Bewerken"
-            >
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
+          {/* Priority dot */}
+          <div
+            className={`flex-shrink-0 mt-1.5 h-2 w-2 rounded-full ${prioConf.dot}`}
+            title={prioConf.label}
+          />
+
+          {/* Content */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span
+                className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}
               >
-                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
-                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
-              </svg>
-            </button>
-            <button
-              onClick={onDelete}
-              className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400"
-              title="Verwijderen"
-            >
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={2}
+                {task.name}
+              </span>
+              {task.labels?.map((label) => (
+                <Badge
+                  key={label}
+                  variant="outline"
+                  className="text-[10px] px-1.5 py-0"
+                >
+                  {label}
+                </Badge>
+              ))}
+            </div>
+            {task.description && (
+              <p className="text-xs text-muted-foreground truncate mt-0.5">
+                {task.description}
+              </p>
+            )}
+
+            {/* Mobile meta row */}
+            <div className="flex items-center gap-2 mt-2 flex-wrap sm:hidden">
+              <Badge
+                className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}
               >
-                <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-              </svg>
-            </button>
+                {statusConf.label}
+              </Badge>
+              {task.source && (
+                <Badge variant="outline" className="text-[10px]">
+                  {SOURCE_LABELS[task.source] || task.source}
+                </Badge>
+              )}
+              {task.dueDate && (
+                <span className="text-[10px] text-muted-foreground font-mono">
+                  {task.dueDate}
+                </span>
+              )}
+              {/* Mobile actions — always visible */}
+              <div className="flex gap-1 ml-auto">
+                <button
+                  onClick={onEdit}
+                  className="p-1.5 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground"
+                  title="Bewerken"
+                >
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                    <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+                  </svg>
+                </button>
+                <button
+                  onClick={onDelete}
+                  className="p-1.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400"
+                  title="Verwijderen"
+                >
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop meta — hidden on mobile */}
+          <div className="hidden sm:flex items-center gap-3 flex-shrink-0">
+            {task.assignee && (
+              <span className="text-xs text-muted-foreground">
+                {task.assignee === "marten" ? "Marten" : task.assignee}
+              </span>
+            )}
+            {task.source && (
+              <Badge variant="outline" className="text-[10px]">
+                {SOURCE_LABELS[task.source] || task.source}
+              </Badge>
+            )}
+            {task.dueDate && (
+              <span className="text-xs text-muted-foreground font-mono">
+                {task.dueDate}
+              </span>
+            )}
+            <Badge
+              className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}
+            >
+              {statusConf.label}
+            </Badge>
+
+            {/* Desktop actions — hover */}
+            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button
+                onClick={onEdit}
+                className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground"
+                title="Bewerken"
+              >
+                <svg
+                  className="h-3.5 w-3.5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                  <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+                </svg>
+              </button>
+              <button
+                onClick={onDelete}
+                className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400"
+                title="Verwijderen"
+              >
+                <svg
+                  className="h-3.5 w-3.5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -664,43 +709,43 @@ function CreateTaskForm({
 
   return (
     <Card className="border-violet-500/30">
-      <CardHeader className="pb-3">
+      <CardHeader className="px-3 py-2 sm:px-6 sm:pb-3">
         <CardTitle className="text-sm text-violet-400">Nieuwe taak</CardTitle>
       </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <label className="text-xs text-muted-foreground">Naam *</label>
+      <CardContent className="px-3 sm:px-6">
+        <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
+          <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Naam *</label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500"
                 placeholder="Wat moet er gebeuren?"
                 autoFocus
               />
             </div>
-            <div className="md:col-span-2">
-              <label className="text-xs text-muted-foreground">
+            <div className="sm:col-span-2">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">
                 Beschrijving
               </label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 min-h-[60px]"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none focus:ring-1 focus:ring-violet-500 min-h-[48px] sm:min-h-[60px]"
                 placeholder="Extra context..."
                 rows={2}
               />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">
                 Prioriteit
               </label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none"
               >
                 <option value="high">Hoog</option>
                 <option value="medium">Midden</option>
@@ -708,45 +753,46 @@ function CreateTaskForm({
               </select>
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">
                 Toegewezen aan
               </label>
               <input
                 type="text"
                 value={assignee}
                 onChange={(e) => setAssignee(e.target.value)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none"
                 placeholder="marten"
               />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">Deadline</label>
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Deadline</label>
               <input
                 type="date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="text-xs text-muted-foreground">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">
                 Labels (komma-gescheiden)
               </label>
               <input
                 type="text"
                 value={labelsInput}
                 onChange={(e) => setLabelsInput(e.target.value)}
-                className="w-full mt-1 rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none"
+                className="w-full mt-1 rounded-md border border-border bg-background px-2.5 py-1.5 sm:px-3 sm:py-2 text-sm focus:border-violet-500 focus:outline-none"
                 placeholder="werk, pontifexx"
               />
             </div>
           </div>
           <div className="flex gap-2 justify-end">
-            <Button type="button" variant="ghost" onClick={onCancel}>
+            <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
               Annuleren
             </Button>
             <Button
               type="submit"
+              size="sm"
               disabled={!name.trim() || submitting}
               className="bg-violet-600 hover:bg-violet-500 text-white"
             >

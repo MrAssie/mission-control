@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -109,13 +110,13 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   ),
 };
 
-export function Sidebar() {
+function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
 
   return (
-    <aside className="flex h-screen w-56 flex-col border-r bg-card">
+    <>
       <div className="flex h-14 items-center border-b px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight" onClick={onNavigate}>
           <span className="text-lg bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">Mission Control</span>
         </Link>
       </div>
@@ -129,6 +130,7 @@ export function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              onClick={onNavigate}
               className={cn(
                 "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
                 isActive
@@ -145,6 +147,51 @@ export function Sidebar() {
       <div className="border-t p-4">
         <p className="text-xs bg-gradient-to-r from-blue-500/60 to-violet-500/60 bg-clip-text text-transparent">OpenClaw</p>
       </div>
-    </aside>
+    </>
+  );
+}
+
+export function Sidebar() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      {/* Mobile hamburger button — hidden when sidebar is open */}
+      {!open && (
+        <button
+          onClick={() => setOpen(true)}
+          className="fixed left-3 top-3 z-50 flex h-10 w-10 items-center justify-center rounded-md border bg-card md:hidden"
+          aria-label="Open menu"
+        >
+          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+      )}
+
+      {/* Mobile overlay sidebar */}
+      {open && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="fixed inset-0 bg-black/50" onClick={() => setOpen(false)} />
+          <aside className="relative z-50 flex h-screen w-56 flex-col border-r bg-card">
+            <button
+              onClick={() => setOpen(false)}
+              className="absolute right-3 top-4 flex h-8 w-8 items-center justify-center rounded-md hover:bg-accent/50"
+              aria-label="Close menu"
+            >
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+            <SidebarContent onNavigate={() => setOpen(false)} />
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop sidebar */}
+      <aside className="hidden md:flex h-screen w-56 flex-col border-r bg-card">
+        <SidebarContent />
+      </aside>
+    </>
   );
 }
