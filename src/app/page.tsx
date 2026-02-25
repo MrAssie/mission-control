@@ -60,7 +60,7 @@ export default function DashboardPage() {
           Dashboard
         </h1>
         <p className="text-muted-foreground text-sm">
-          OpenClaw Multi-Agent System
+          Assen Enterprise — Mission Control
         </p>
       </div>
 

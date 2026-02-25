@@ -16,8 +16,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Mission Control — OpenClaw",
-  description: "OpenClaw Multi-Agent Dashboard",
+  title: "Assen Enterprise — Mission Control",
+  description: "Assen Enterprise — Mission Control Dashboard",
 };
 
 export const viewport: Viewport = {

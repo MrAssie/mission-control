@@ -116,8 +116,19 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <>
       <div className="flex h-14 items-center border-b px-4">
-        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight" onClick={onNavigate}>
-          <span className="text-lg bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">Mission Control</span>
+        <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight" onClick={onNavigate}>
+          <svg className="h-7 w-7 flex-shrink-0" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="ae-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#60a5fa"/>
+                <stop offset="50%" stopColor="#a78bfa"/>
+                <stop offset="100%" stopColor="#c084fc"/>
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="7" fill="#0a0a0a" stroke="url(#ae-grad)" strokeWidth="1.5"/>
+            <text x="16" y="22.5" textAnchor="middle" fontFamily="system-ui,-apple-system,sans-serif" fontWeight="700" fontSize="16" fill="url(#ae-grad)">AE</text>
+          </svg>
+          <span className="text-[15px] bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">Assen Enterprise</span>
         </Link>
       </div>
       <nav className="flex-1 space-y-1 p-3">
@@ -145,7 +156,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         })}
       </nav>
       <div className="border-t p-4">
-        <p className="text-xs bg-gradient-to-r from-blue-500/60 to-violet-500/60 bg-clip-text text-transparent">OpenClaw</p>
+        <p className="text-xs bg-gradient-to-r from-blue-500/60 to-violet-500/60 bg-clip-text text-transparent">Mission Control</p>
       </div>
     </>
   );
