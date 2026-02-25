@@ -41,22 +41,24 @@ interface ConfigData {
 export default function DashboardPage() {
   const { data: agents, isLoading: agentsLoading } = usePolling<AgentData[]>(
     "/api/agents",
-    30000
+    30000,
   );
   const { data: cronData, isLoading: cronLoading } = usePolling<CronJobsData>(
     "/api/cron/jobs",
-    30000
+    30000,
   );
   const { data: gateway } = usePolling<GatewayStatus>(
     "/api/gateway/status",
-    15000
+    15000,
   );
   const { data: config } = usePolling<ConfigData>("/api/config", 60000);
 
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">Dashboard</h1>
+        <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">
+          Dashboard
+        </h1>
         <p className="text-muted-foreground text-sm">
           OpenClaw Multi-Agent System
         </p>
@@ -76,9 +78,7 @@ export default function DashboardPage() {
                 status={gateway?.online ? "ok" : "offline"}
                 pulse={gateway?.online}
               />
-              <span className="text-sm">
-                Gateway :{gateway?.port || "..."}
-              </span>
+              <span className="text-sm">Gateway :{gateway?.port || "..."}</span>
             </div>
             {config && (
               <>
@@ -150,7 +150,7 @@ export default function DashboardPage() {
                   ?.filter((j) => j.state.lastRunAtMs)
                   .sort(
                     (a, b) =>
-                      (b.state.lastRunAtMs || 0) - (a.state.lastRunAtMs || 0)
+                      (b.state.lastRunAtMs || 0) - (a.state.lastRunAtMs || 0),
                   )
                   .map((job) => (
                     <div
@@ -158,15 +158,11 @@ export default function DashboardPage() {
                       className="flex items-center gap-3 px-4 py-3"
                     >
                       <StatusDot
-                        status={
-                          job.state.lastStatus === "ok" ? "ok" : "error"
-                        }
+                        status={job.state.lastStatus === "ok" ? "ok" : "error"}
                       />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm truncate">{job.name}</p>
-                        <RelativeTime
-                          timestamp={job.state.lastRunAtMs || 0}
-                        />
+                        <RelativeTime timestamp={job.state.lastRunAtMs || 0} />
                       </div>
                       <Badge
                         variant={

@@ -94,12 +94,7 @@ export async function deleteFile(
   const fullPath = safePath(workspacePath, relativePath);
 
   try {
-    const stat = await fs.stat(fullPath);
-    if (stat.isDirectory()) {
-      await fs.rmdir(fullPath); // Only removes empty directories
-    } else {
-      await fs.unlink(fullPath);
-    }
+    await fs.rm(fullPath, { recursive: true, force: true });
     return true;
   } catch {
     return false;

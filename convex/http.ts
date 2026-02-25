@@ -199,4 +199,188 @@ http.route({
   }),
 });
 
+// === NEWSFEED API ===
+
+// POST /api/newsfeed/digest — Create a digest with news items (for Scout)
+http.route({
+  path: "/api/newsfeed/digest",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const body = await request.json();
+
+    if (!body.date || !body.title || !body.summary) {
+      return new Response(
+        JSON.stringify({ error: "date, title, and summary are required" }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    // Create the digest
+    const digestId = await ctx.runMutation(api.newsfeed.createDigest, {
+      date: body.date,
+      title: body.title,
+      summary: body.summary,
+      highlights: body.highlights,
+      itemCount: body.items?.length,
+      agentId: body.agentId,
+    });
+
+    // Create all news items linked to the digest
+    const itemIds: string[] = [];
+    if (body.items && Array.isArray(body.items)) {
+      for (const item of body.items) {
+        const itemId = await ctx.runMutation(api.newsfeed.createNewsItem, {
+          digestId,
+          title: item.title,
+          summary: item.summary,
+          sourceUrl: item.sourceUrl,
+          sourceName: item.sourceName,
+          sourceType: item.sourceType ?? "search",
+          topic: item.topic ?? "general",
+          relevance: item.relevance ?? "medium",
+          analysis: item.analysis,
+          articleDate: item.articleDate,
+          tags: item.tags,
+          agentId: body.agentId,
+        });
+        itemIds.push(itemId);
+      }
+    }
+
+    return new Response(
+      JSON.stringify({ ok: true, digestId, itemIds }),
+      { status: 201, headers: { "Content-Type": "application/json" } }
+    );
+  }),
+});
+
+// GET /api/newsfeed/digests — List digests
+http.route({
+  path: "/api/newsfeed/digests",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const url = new URL(request.url);
+    const limit = parseInt(url.searchParams.get("limit") || "30");
+
+    const digests = await ctx.runQuery(api.newsfeed.listDigests, { limit });
+
+    return new Response(JSON.stringify(digests), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+// GET /api/newsfeed/items — List news items
+http.route({
+  path: "/api/newsfeed/items",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const url = new URL(request.url);
+    const topic = url.searchParams.get("topic") ?? undefined;
+    const unreadOnly = url.searchParams.get("unread") === "true";
+
+    const items = await ctx.runQuery(api.newsfeed.listNewsItems, {
+      topic,
+      unreadOnly,
+    });
+
+    return new Response(JSON.stringify(items), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+// POST /api/newsfeed/read — Mark item as read/unread
+http.route({
+  path: "/api/newsfeed/read",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const body = await request.json();
+
+    if (!body.id) {
+      return new Response(
+        JSON.stringify({ error: "id is required" }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    await ctx.runMutation(api.newsfeed.markRead, {
+      id: body.id,
+      read: body.read ?? true,
+    });
+
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+// GET /api/newsfeed/feeds — List RSS feeds
+http.route({
+  path: "/api/newsfeed/feeds",
+  method: "GET",
+  handler: httpAction(async (ctx) => {
+    const feeds = await ctx.runQuery(api.newsfeed.listFeeds, {});
+
+    return new Response(JSON.stringify(feeds), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+// POST /api/newsfeed/feeds — Create RSS feed
+http.route({
+  path: "/api/newsfeed/feeds",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const body = await request.json();
+
+    if (!body.name || !body.url) {
+      return new Response(
+        JSON.stringify({ error: "name and url are required" }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const feedId = await ctx.runMutation(api.newsfeed.createFeed, {
+      name: body.name,
+      url: body.url,
+      category: body.category ?? "general",
+      enabled: body.enabled,
+    });
+
+    return new Response(JSON.stringify({ ok: true, feedId }), {
+      status: 201,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
+// POST /api/newsfeed/feeds/update — Update feed (enable/disable, update lastCheckedAt)
+http.route({
+  path: "/api/newsfeed/feeds/update",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const body = await request.json();
+
+    if (!body.id) {
+      return new Response(
+        JSON.stringify({ error: "id is required" }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    await ctx.runMutation(api.newsfeed.updateFeed, body);
+
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }),
+});
+
 export default http;

@@ -59,4 +59,48 @@ export default defineSchema({
     .index("by_status", ["status"])
     .index("by_pillar", ["pillar"])
     .index("by_planned_date", ["plannedDate"]),
+
+  feeds: defineTable({
+    name: v.string(),
+    url: v.string(), // RSS feed URL
+    category: v.string(), // "ai", "eam", "enterprise", "tech", etc.
+    enabled: v.boolean(),
+    lastCheckedAt: v.optional(v.number()),
+  })
+    .index("by_enabled", ["enabled"])
+    .index("by_category", ["category"]),
+
+  digests: defineTable({
+    date: v.string(), // "YYYY-MM-DD"
+    title: v.string(),
+    summary: v.string(), // Scout's overall summary for the day
+    highlights: v.optional(v.array(v.string())), // top takeaways
+    itemCount: v.optional(v.number()),
+    agentId: v.optional(v.string()),
+  })
+    .index("by_date", ["date"]),
+
+  news_items: defineTable({
+    digestId: v.optional(v.id("digests")),
+    title: v.string(),
+    summary: v.string(), // Dutch summary
+    sourceUrl: v.string(),
+    sourceName: v.string(),
+    sourceType: v.union(v.literal("rss"), v.literal("search")),
+    topic: v.string(), // "ai_agents", "eam", "llm", etc.
+    relevance: v.union(
+      v.literal("high"),
+      v.literal("medium"),
+      v.literal("low")
+    ),
+    analysis: v.optional(v.string()), // why relevant for Marten/Pontifexx
+    articleDate: v.optional(v.string()), // when article was published
+    tags: v.optional(v.array(v.string())),
+    read: v.boolean(),
+    agentId: v.optional(v.string()),
+  })
+    .index("by_digest", ["digestId"])
+    .index("by_topic", ["topic"])
+    .index("by_relevance", ["relevance"])
+    .index("by_read", ["read"]),
 });

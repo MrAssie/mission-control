@@ -9,6 +9,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { RelativeTime } from "@/components/shared/relative-time";
 import { cn } from "@/lib/utils";
 import type { FileEntry } from "@/lib/types";
@@ -43,7 +44,13 @@ interface FileTableProps {
   onToggleSelect: (path: string) => void;
   onToggleAll: () => void;
   onNavigate: (path: string) => void;
+  onOpenFile: (entry: FileEntry) => void;
   onStartRename: (entry: FileEntry) => void;
+  renamingEntry: FileEntry | null;
+  renameValue: string;
+  onRenameChange: (value: string) => void;
+  onRenameSubmit: () => void;
+  onRenameCancel: () => void;
 }
 
 const FILE_ICONS: Record<string, React.ReactNode> = {
@@ -118,6 +125,20 @@ const FILE_ICONS: Record<string, React.ReactNode> = {
       <line x1="12" x2="20" y1="19" y2="19" />
     </svg>
   ),
+  png: (
+    <svg className="h-5 w-5 text-pink-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+      <circle cx="9" cy="9" r="2" />
+      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </svg>
+  ),
+  jpg: (
+    <svg className="h-5 w-5 text-pink-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+      <circle cx="9" cy="9" r="2" />
+      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </svg>
+  ),
 };
 
 const DEFAULT_FILE_ICON = (
@@ -139,11 +160,17 @@ const EXT_LABELS: Record<string, string> = {
   py: "Python",
   sh: "Script",
   json: "JSON",
+  jsonl: "JSONL",
   txt: "Tekst",
   png: "Afbeelding",
   jpg: "Afbeelding",
   jpeg: "Afbeelding",
+  gif: "Afbeelding",
   svg: "SVG",
+  webp: "Afbeelding",
+  csv: "CSV",
+  yaml: "YAML",
+  yml: "YAML",
 };
 
 export function formatSize(bytes?: number): string {
@@ -176,11 +203,15 @@ export function FileTable({
   onToggleSelect,
   onToggleAll,
   onNavigate,
+  onOpenFile,
   onStartRename,
+  renamingEntry,
+  renameValue,
+  onRenameChange,
+  onRenameSubmit,
+  onRenameCancel,
 }: FileTableProps) {
-  const fileEntries = entries.filter((e) => e.type === "file");
-  const allFilesSelected =
-    fileEntries.length > 0 && fileEntries.every((e) => selected.has(e.path));
+  const allSelected = entries.length > 0 && entries.every((e) => selected.has(e.path));
 
   if (entries.length === 0) {
     return (
@@ -198,7 +229,7 @@ export function FileTable({
       <TableHeader>
         <TableRow>
           <TableHead className="w-10">
-            <Checkbox checked={allFilesSelected} onChange={onToggleAll} />
+            <Checkbox checked={allSelected} onChange={onToggleAll} />
           </TableHead>
           <TableHead>Naam</TableHead>
           <TableHead>Type</TableHead>
@@ -210,36 +241,63 @@ export function FileTable({
       <TableBody>
         {entries.map((entry) => {
           const isSelected = selected.has(entry.path);
+          const isRenaming = renamingEntry?.path === entry.path;
+
           return (
             <TableRow
               key={entry.path}
               className={isSelected ? "bg-accent/40" : undefined}
             >
               <TableCell>
-                {entry.type === "file" ? (
-                  <Checkbox
-                    checked={isSelected}
-                    onChange={() => onToggleSelect(entry.path)}
-                  />
+                <Checkbox
+                  checked={isSelected}
+                  onChange={() => onToggleSelect(entry.path)}
+                />
+              </TableCell>
+
+              <TableCell>
+                {isRenaming ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={renameValue}
+                      onChange={(e) => onRenameChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") onRenameSubmit();
+                        if (e.key === "Escape") onRenameCancel();
+                      }}
+                      className="h-7 px-2 text-sm rounded border bg-background w-48 focus:outline-none focus:ring-1 focus:ring-primary"
+                      autoFocus
+                    />
+                    <Button size="xs" variant="secondary" onClick={onRenameSubmit}>
+                      Opslaan
+                    </Button>
+                    <Button size="xs" variant="ghost" onClick={onRenameCancel}>
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path d="M18 6 6 18M6 6l12 12" />
+                      </svg>
+                    </Button>
+                  </div>
                 ) : (
-                  <span className="block w-4" />
+                  <button
+                    onClick={() => {
+                      if (entry.type === "directory") onNavigate(entry.path);
+                      else onOpenFile(entry);
+                    }}
+                    className={`flex items-center gap-2.5 text-sm group ${
+                      entry.type === "directory"
+                        ? "hover:text-foreground text-muted-foreground cursor-pointer"
+                        : "text-foreground cursor-pointer hover:text-primary"
+                    }`}
+                  >
+                    {getIcon(entry)}
+                    <span className="truncate max-w-[300px] group-hover:underline underline-offset-2">
+                      {entry.name}
+                    </span>
+                  </button>
                 )}
               </TableCell>
-              <TableCell>
-                <button
-                  onClick={() => {
-                    if (entry.type === "directory") onNavigate(entry.path);
-                  }}
-                  className={`flex items-center gap-2.5 text-sm ${
-                    entry.type === "directory"
-                      ? "hover:text-foreground text-muted-foreground cursor-pointer"
-                      : "text-foreground cursor-default"
-                  }`}
-                >
-                  {getIcon(entry)}
-                  <span className="truncate max-w-[300px]">{entry.name}</span>
-                </button>
-              </TableCell>
+
               <TableCell>
                 {entry.type === "directory" ? (
                   <span className="text-xs text-muted-foreground">Map</span>
@@ -251,9 +309,11 @@ export function FileTable({
                   <span className="text-xs text-muted-foreground">-</span>
                 )}
               </TableCell>
+
               <TableCell className="text-muted-foreground text-sm tabular-nums">
-                {formatSize(entry.size)}
+                {entry.type === "directory" ? "-" : formatSize(entry.size)}
               </TableCell>
+
               <TableCell>
                 {entry.modified ? (
                   <span
@@ -266,16 +326,19 @@ export function FileTable({
                   <span className="text-muted-foreground">-</span>
                 )}
               </TableCell>
+
               <TableCell>
-                <button
-                  onClick={() => onStartRename(entry)}
-                  className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded hover:bg-accent"
-                  title="Hernoem"
-                >
-                  <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-                  </svg>
-                </button>
+                {!isRenaming && (
+                  <button
+                    onClick={() => onStartRename(entry)}
+                    className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded hover:bg-accent"
+                    title="Hernoem"
+                  >
+                    <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                    </svg>
+                  </button>
+                )}
               </TableCell>
             </TableRow>
           );

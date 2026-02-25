@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Dashboard", icon: "grid" },
   { href: "/tasks", label: "Taken", icon: "check-square" },
   { href: "/content", label: "Content", icon: "pen-tool" },
+  { href: "/newsfeed", label: "Newsfeed", icon: "rss" },
   { href: "/files", label: "Bestanden", icon: "folder" },
   { href: "/schedule", label: "Planbord", icon: "calendar" },
   { href: "/team", label: "Team", icon: "users" },
@@ -19,6 +20,13 @@ const NAV_ITEMS = [
 ];
 
 const ICON_MAP: Record<string, React.ReactNode> = {
+  rss: (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path d="M4 11a9 9 0 0 1 9 9" />
+      <path d="M4 4a16 16 0 0 1 16 16" />
+      <circle cx="5" cy="19" r="1" />
+    </svg>
+  ),
   "pen-tool": (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
       <path d="M12 19l7-7 3 3-7 7-3-3z" />

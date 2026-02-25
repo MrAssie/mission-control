@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAgentSessions } from "@/lib/agents";
+import { getSessionFiles } from "@/lib/sessions";
 
 export async function GET(
   _request: Request,
@@ -8,9 +8,9 @@ export async function GET(
   const { agentId } = await params;
 
   try {
-    const sessions = await getAgentSessions(agentId);
-    return NextResponse.json({ agentId, sessions });
-  } catch (error) {
+    const files = await getSessionFiles(agentId);
+    return NextResponse.json({ agentId, files });
+  } catch {
     return NextResponse.json(
       { error: "Failed to load sessions" },
       { status: 500 }
