@@ -101,6 +101,8 @@ export const create = mutation({
     dueDate: v.optional(v.string()),
     labels: v.optional(v.array(v.string())),
     notionUrl: v.optional(v.string()),
+    mediaStorageId: v.optional(v.id("_storage")),
+    mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   },
   handler: async (ctx, args) => {
     return await ctx.db.insert("tasks", {
@@ -114,6 +116,8 @@ export const create = mutation({
       dueDate: args.dueDate,
       labels: args.labels,
       notionUrl: args.notionUrl,
+      mediaStorageId: args.mediaStorageId,
+      mediaType: args.mediaType,
     });
   },
 });
@@ -137,6 +141,8 @@ export const update = mutation({
     assignee: v.optional(v.string()),
     dueDate: v.optional(v.string()),
     labels: v.optional(v.array(v.string())),
+    mediaStorageId: v.optional(v.id("_storage")),
+    mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   },
   handler: async (ctx, args) => {
     const { id, ...updates } = args;
@@ -148,6 +154,9 @@ export const update = mutation({
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined) patch[key] = value;
     }
+    if (args.status === "in_progress" && existing.status !== "in_progress" && !existing.startedAt) {
+      patch.startedAt = Date.now();
+    }
     if (args.status === "done" && existing.status !== "done") {
       patch.completedAt = Date.now();
     }
@@ -156,9 +165,28 @@ export const update = mutation({
   },
 });
 
+export const reorder = mutation({
+  args: { orderedIds: v.array(v.id("tasks")) },
+  handler: async (ctx, args) => {
+    for (let i = 0; i < args.orderedIds.length; i++) {
+      await ctx.db.patch(args.orderedIds[i], { sortOrder: (i + 1) * 1000 });
+    }
+  },
+});
+
 export const remove = mutation({
   args: { id: v.id("tasks") },
   handler: async (ctx, args) => {
     await ctx.db.delete(args.id);
+  },
+});
+
+export const removeMedia = mutation({
+  args: { id: v.id("tasks") },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.id, {
+      mediaStorageId: undefined,
+      mediaType: undefined,
+    });
   },
 });

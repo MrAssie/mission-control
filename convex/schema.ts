@@ -20,14 +20,19 @@ export default defineSchema({
     source: v.optional(v.string()), // "email", "meeting", "manual", "agent"
     agentId: v.optional(v.string()), // which agent created it
     dueDate: v.optional(v.string()), // ISO date string
+    startedAt: v.optional(v.number()), // timestamp when first set to in_progress
     completedAt: v.optional(v.number()),
+    sortOrder: v.optional(v.number()), // for custom drag ordering
     labels: v.optional(v.array(v.string())),
     notionUrl: v.optional(v.string()), // link to Notion if synced
+    mediaStorageId: v.optional(v.id("_storage")), // attached image
+    mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   })
     .index("by_status", ["status"])
     .index("by_priority", ["priority"])
     .index("by_assignee", ["assignee"])
-    .index("by_due", ["dueDate"]),
+    .index("by_due", ["dueDate"])
+    .index("by_sort_order", ["sortOrder"]),
 
   content: defineTable({
     title: v.string(),
@@ -86,7 +91,7 @@ export default defineSchema({
     summary: v.string(), // Dutch summary
     sourceUrl: v.string(),
     sourceName: v.string(),
-    sourceType: v.union(v.literal("rss"), v.literal("search")),
+    sourceType: v.union(v.literal("rss"), v.literal("search"), v.literal("x")),
     topic: v.string(), // "ai_agents", "eam", "llm", etc.
     relevance: v.union(
       v.literal("high"),

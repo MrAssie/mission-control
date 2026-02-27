@@ -1,15 +1,81 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
 import { useConvexReady } from "../providers";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  TouchSensor,
+  KeyboardSensor,
+  useSensor,
+  useSensors,
+  closestCenter,
+  rectIntersection,
+  useDraggable,
+  useDroppable,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  useSortable,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import type { DraggableAttributes } from "@dnd-kit/core";
+import type { SyntheticListenerMap } from "@dnd-kit/core/dist/hooks/utilities";
+import { CSS } from "@dnd-kit/utilities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
+// ─── Types ───────────────────────────────────────────────────────────────────
+
 type TaskStatus = "open" | "in_progress" | "done" | "cancelled";
 type TaskPriority = "high" | "medium" | "low";
+type MediaType = "image" | "video";
+type SortMode = "custom" | "priority" | "created_at" | "started_at" | "assignee" | "due_date";
+type FilterStatus = TaskStatus | "all";
+type ViewMode = "list" | "board";
+
+interface TaskData {
+  _id: Id<"tasks">;
+  _creationTime: number;
+  name: string;
+  description?: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assignee?: string;
+  source?: string;
+  agentId?: string;
+  dueDate?: string;
+  startedAt?: number;
+  completedAt?: number;
+  sortOrder?: number;
+  labels?: string[];
+  notionUrl?: string;
+  mediaStorageId?: string;
+  mediaType?: MediaType;
+  mediaUrl?: string | null;
+}
+  priority: TaskPriority;
+  assignee?: string;
+  source?: string;
+  agentId?: string;
+  dueDate?: string;
+  startedAt?: number;
+  completedAt?: number;
+  sortOrder?: number;
+  labels?: string[];
+  notionUrl?: string;
+}
+
+// ─── Constants ────────────────────────────────────────────────────────────────
 
 const STATUS_CONFIG: Record<TaskStatus, { label: string; color: string; bg: string }> = {
   open: { label: "Open", color: "text-blue-400", bg: "bg-blue-500/20 border-blue-500/40" },
@@ -31,10 +97,219 @@ const SOURCE_LABELS: Record<string, string> = {
   agent: "Agent",
 };
 
-type FilterStatus = TaskStatus | "active" | "all";
-type ViewMode = "list" | "board";
+const SORT_OPTIONS: { value: SortMode; label: string }[] = [
+  { value: "custom", label: "Eigen volgorde" },
+  { value: "priority", label: "Prioriteit" },
+  { value: "created_at", label: "Aangemaakt" },
+  { value: "started_at", label: "Gestart" },
+  { value: "assignee", label: "Toegewezen" },
+  { value: "due_date", label: "Deadline" },
+];
 
 const BOARD_COLUMNS: TaskStatus[] = ["open", "in_progress", "done", "cancelled"];
+
+// ─── Utility hooks & functions ────────────────────────────────────────────────
+
+function useNow(intervalMs = 30_000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+function formatElapsed(ms: number): string {
+  const totalMinutes = Math.floor(ms / 60_000);
+  if (totalMinutes < 1) return "<1m";
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `${hours}u ${minutes}m` : `${hours}u`;
+}
+
+function formatTimestamp(ts: number): string {
+  const date = new Date(ts);
+  const now = new Date();
+  const isToday = date.toDateString() === now.toDateString();
+  const time = date.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  if (isToday) return time;
+  const day = date.toLocaleDateString("nl-NL", { day: "numeric", month: "short" });
+  return `${day} ${time}`;
+}
+
+function sortTasks(tasks: TaskData[], mode: SortMode): TaskData[] {
+  const copy = [...tasks];
+  const prio = { high: 0, medium: 1, low: 2 };
+  switch (mode) {
+    case "custom":
+      return copy.sort((a, b) => (a.sortOrder ?? 999_999) - (b.sortOrder ?? 999_999));
+    case "priority":
+      return copy.sort((a, b) => {
+        const pd = prio[a.priority] - prio[b.priority];
+        return pd !== 0 ? pd : b._creationTime - a._creationTime;
+      });
+    case "created_at":
+      return copy.sort((a, b) => b._creationTime - a._creationTime);
+    case "started_at":
+      return copy.sort((a, b) => {
+        if (!a.startedAt && !b.startedAt) return 0;
+        if (!a.startedAt) return 1;
+        if (!b.startedAt) return -1;
+        return b.startedAt - a.startedAt;
+      });
+    case "assignee":
+      return copy.sort((a, b) =>
+        (a.assignee ?? "zzz").localeCompare(b.assignee ?? "zzz")
+      );
+    case "due_date":
+      return copy.sort((a, b) => {
+        if (!a.dueDate && !b.dueDate) return 0;
+        if (!a.dueDate) return 1;
+        if (!b.dueDate) return -1;
+        return a.dueDate.localeCompare(b.dueDate);
+      });
+  }
+}
+
+// ─── Time tracking display ────────────────────────────────────────────────────
+
+function TimeTracking({ task, now }: { task: TaskData; now: number }) {
+  if (task.status === "in_progress" && task.startedAt) {
+    const elapsed = now - task.startedAt;
+    return (
+      <div className="flex items-center gap-1 mt-1 text-[11px] text-amber-400/80">
+        <svg className="h-3 w-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" />
+        </svg>
+        <span>Gestart {formatTimestamp(task.startedAt)} · bezig {formatElapsed(elapsed)}</span>
+      </div>
+    );
+  }
+  if (task.status === "done") {
+    if (task.startedAt && task.completedAt) {
+      return (
+        <div className="flex items-center gap-1 mt-1 text-[11px] text-emerald-400/70">
+          <svg className="h-3 w-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path d="M22 11.08V12a10 10 0 11-5.93-9.14" /><path d="M22 4L12 14.01l-3-3" />
+          </svg>
+          <span>Klaar in {formatElapsed(task.completedAt - task.startedAt)} · gestart {formatTimestamp(task.startedAt)}</span>
+        </div>
+      );
+    }
+    if (task.completedAt) {
+      return (
+        <div className="flex items-center gap-1 mt-1 text-[11px] text-emerald-400/70">
+          <svg className="h-3 w-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path d="M22 11.08V12a10 10 0 11-5.93-9.14" /><path d="M22 4L12 14.01l-3-3" />
+          </svg>
+          <span>Klaar op {formatTimestamp(task.completedAt)}</span>
+        </div>
+      );
+    }
+  }
+  return null;
+}
+
+// ─── Drag handle ──────────────────────────────────────────────────────────────
+
+function DragHandle(props: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      {...props}
+      className="flex-shrink-0 flex items-center px-1 cursor-grab active:cursor-grabbing text-muted-foreground/30 hover:text-muted-foreground/70 transition-colors touch-none"
+      title="Slepen om te sorteren"
+    >
+      <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+        <circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
+        <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
+        <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
+      </svg>
+    </div>
+  );
+}
+
+// ─── Sort bar ─────────────────────────────────────────────────────────────────
+
+function SortBar({ sortMode, onChange }: { sortMode: SortMode; onChange: (m: SortMode) => void }) {
+  return (
+    <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-none">
+      <span className="text-xs text-muted-foreground/50 flex-shrink-0 self-center mr-1">Sorteren:</span>
+      {SORT_OPTIONS.map((opt) => (
+        <button
+          key={opt.value}
+          onClick={() => onChange(opt.value)}
+          className={`flex items-center gap-1 px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap flex-shrink-0 ${
+            sortMode === opt.value
+              ? "bg-violet-500/20 text-violet-300 border border-violet-500/40"
+              : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
+          }`}
+        >
+          {opt.value === "custom" && (
+            <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24">
+              <circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
+              <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
+              <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
+            </svg>
+          )}
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ─── Sortable task row wrapper ─────────────────────────────────────────────────
+
+function SortableTaskRow({
+  task,
+  isDraggable,
+  isEditing,
+  now,
+  onEdit,
+  onStatusChange,
+  onUpdate,
+  onDelete,
+}: {
+  task: TaskData;
+  isDraggable: boolean;
+  isEditing: boolean;
+  now: number;
+  onEdit: () => void;
+  onStatusChange: (status: TaskStatus) => Promise<void>;
+  onUpdate: (data: Record<string, unknown>) => Promise<void>;
+  onDelete: () => Promise<void>;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task._id,
+    disabled: !isDraggable,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.4 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style}>
+      <TaskRow
+        task={task}
+        isDraggable={isDraggable}
+        dragListeners={listeners}
+        dragAttributes={attributes}
+        isEditing={isEditing}
+        now={now}
+        onEdit={onEdit}
+        onStatusChange={onStatusChange}
+        onUpdate={onUpdate}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}
+
+// ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function TasksPage() {
   const convexReady = useConvexReady();
@@ -55,8 +330,7 @@ export default function TasksPage() {
             <p className="text-sm text-muted-foreground max-w-md mx-auto">
               Run <code className="bg-accent px-2 py-0.5 rounded text-xs font-mono">npx convex dev</code> in de{" "}
               <code className="bg-accent px-2 py-0.5 rounded text-xs font-mono">mission-control/</code> directory
-              om Convex te koppelen. Dit zet automatisch{" "}
-              <code className="bg-accent px-2 py-0.5 rounded text-xs font-mono">NEXT_PUBLIC_CONVEX_URL</code> in je .env.local.
+              om Convex te koppelen.
             </p>
           </CardContent>
         </Card>
@@ -67,37 +341,76 @@ export default function TasksPage() {
   return <TasksContent />;
 }
 
+// ─── Tasks content ────────────────────────────────────────────────────────────
+
 function TasksContent() {
   const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [filterStatus, setFilterStatus] = useState<FilterStatus>("active");
+  const [filterStatus, setFilterStatus] = useState<FilterStatus>("all");
+  const [sortMode, setSortMode] = useState<SortMode>("priority");
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [activeDragId, setActiveDragId] = useState<Id<"tasks"> | null>(null);
 
-  const queryStatus =
-    filterStatus === "active" || filterStatus === "all" ? undefined : filterStatus;
-  const tasks = useQuery(api.tasks.list, { status: queryStatus });
+  const now = useNow(30_000);
+
+  const tasks = useQuery(api.tasks.list, {});
   const stats = useQuery(api.tasks.stats);
 
   const createTask = useMutation(api.tasks.create);
   const updateTask = useMutation(api.tasks.update);
   const removeTask = useMutation(api.tasks.remove);
+  const reorderTasks = useMutation(api.tasks.reorder);
+  const generateUploadUrl = useMutation(api.storage.generateUploadUrl);
 
-  const filteredTasks = tasks?.filter((t) => {
-    if (filterStatus === "active")
-      return t.status === "open" || t.status === "in_progress";
-    return true;
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  );
+
+  const sortedTasks = tasks ? sortTasks(tasks, sortMode) : undefined;
+  const filteredTasks = sortedTasks?.filter((t) => {
+    if (filterStatus === "all") return true;
+    return t.status === filterStatus;
   });
 
+  const isDraggable = sortMode === "custom" && viewMode === "list";
+
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    setActiveDragId(null);
+    if (!over || active.id === over.id || !tasks || !filteredTasks) return;
+
+    const filteredIds = filteredTasks.map((t) => t._id);
+    const oldIndex = filteredIds.indexOf(active.id as Id<"tasks">);
+    const newIndex = filteredIds.indexOf(over.id as Id<"tasks">);
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const newFilteredOrder = arrayMove(filteredTasks, oldIndex, newIndex);
+
+    // Merge new filtered order back into the full task list
+    const fullSorted = sortTasks(tasks, "custom");
+    const queue = [...newFilteredOrder];
+    const newFullOrder = fullSorted.map((t) =>
+      filteredIds.includes(t._id) ? queue.shift()! : t
+    );
+
+    reorderTasks({ orderedIds: newFullOrder.map((t) => t._id) });
+  }
+
+  const activeDragTask = activeDragId
+    ? filteredTasks?.find((t) => t._id === (activeDragId as Id<"tasks">))
+    : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-blue-400 via-violet-400 to-purple-400 bg-clip-text text-transparent">
             Taken
           </h1>
-          <p className="text-muted-foreground text-sm">
-            Taakbeheer — real-time via Convex
-          </p>
+          <p className="text-muted-foreground text-sm">Taakbeheer — real-time via Convex</p>
         </div>
         <div className="flex items-center gap-3">
           {/* View toggle */}
@@ -132,19 +445,10 @@ function TasksContent() {
             </button>
           </div>
           <Button
-            onClick={() => {
-              setShowCreateForm(true);
-              setEditingId(null);
-            }}
+            onClick={() => { setShowCreateForm(true); setEditingId(null); }}
             className="bg-violet-600 hover:bg-violet-500 text-white"
           >
-            <svg
-              className="h-4 w-4 mr-2"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
+            <svg className="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path d="M12 5v14M5 12h14" />
             </svg>
             <span className="hidden sm:inline">Nieuwe taak</span>
@@ -165,315 +469,157 @@ function TasksContent() {
         </div>
       )}
 
-      {/* Filters (only in list view) */}
+      {/* Sort + filter bars (list view only) */}
       {viewMode === "list" && (
-        <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0">
-          {(
-            ["active", "all", "open", "in_progress", "done", "cancelled"] as FilterStatus[]
-          ).map((s) => (
-            <button
-              key={s}
-              onClick={() => setFilterStatus(s)}
-              className={`px-3 py-1.5 text-sm rounded-md transition-colors whitespace-nowrap flex-shrink-0 ${
-                filterStatus === s
-                  ? "bg-violet-500/20 text-violet-300 border border-violet-500/40"
-                  : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
-              }`}
-            >
-              {s === "active"
-                ? "Actief"
-                : s === "all"
-                  ? "Alles"
-                  : STATUS_CONFIG[s]?.label || s}
-            </button>
-          ))}
-        </div>
+        <>
+          <SortBar sortMode={sortMode} onChange={setSortMode} />
+          <div className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 scrollbar-none">
+            {(["all", "open", "in_progress", "done", "cancelled"] as FilterStatus[]).map((s) => (
+              <button
+                key={s}
+                onClick={() => setFilterStatus(s)}
+                className={`px-3 py-1.5 text-sm rounded-md transition-colors whitespace-nowrap flex-shrink-0 ${
+                  filterStatus === s
+                    ? "bg-violet-500/20 text-violet-300 border border-violet-500/40"
+                    : "text-muted-foreground hover:text-foreground hover:bg-accent/50"
+                }`}
+              >
+                {s === "all" ? "Alles" : STATUS_CONFIG[s]?.label || s}
+              </button>
+            ))}
+          </div>
+          {sortMode === "custom" && (
+            <p className="text-[11px] text-muted-foreground/50 -mt-2 flex items-center gap-1">
+              <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24">
+                <circle cx="9" cy="6" r="1.5" /><circle cx="15" cy="6" r="1.5" />
+                <circle cx="9" cy="12" r="1.5" /><circle cx="15" cy="12" r="1.5" />
+                <circle cx="9" cy="18" r="1.5" /><circle cx="15" cy="18" r="1.5" />
+              </svg>
+              Houd vast en sleep om taken te herschikken
+            </p>
+          )}
+        </>
       )}
 
-      {/* Create Form */}
+      {/* Create form */}
       {showCreateForm && (
         <CreateTaskForm
-          onSubmit={async (data) => {
-            await createTask(data);
-            setShowCreateForm(false);
-          }}
+          generateUploadUrl={generateUploadUrl}
+          onSubmit={async (data) => { await createTask(data); setShowCreateForm(false); }}
           onCancel={() => setShowCreateForm(false)}
         />
       )}
 
       {/* Views */}
       {viewMode === "list" ? (
-        <div className="space-y-2">
-          {filteredTasks === undefined ? (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={(e) => setActiveDragId(e.active.id as Id<"tasks">)}
+          onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveDragId(null)}
+        >
+          <SortableContext
+            items={filteredTasks?.map((t) => t._id) ?? []}
+            strategy={verticalListSortingStrategy}
+          >
             <div className="space-y-2">
-              {[1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="h-20 rounded-lg bg-card animate-pulse border border-border/30"
-                />
-              ))}
+              {filteredTasks === undefined ? (
+                [1, 2, 3].map((i) => (
+                  <div key={i} className="h-20 rounded-lg bg-card animate-pulse border border-border/30" />
+                ))
+              ) : filteredTasks.length === 0 ? (
+                <Card>
+                  <CardContent className="py-12 text-center">
+                    <p className="text-muted-foreground">Geen taken gevonden</p>
+                  </CardContent>
+                </Card>
+              ) : (
+                filteredTasks.map((task) => (
+                  <SortableTaskRow
+                    key={task._id}
+                    task={task}
+                    isDraggable={isDraggable}
+                    isEditing={editingId === task._id}
+                    now={now}
+                    onEdit={() => setEditingId(editingId === task._id ? null : task._id)}
+                    onStatusChange={async (status) => { await updateTask({ id: task._id, status }); }}
+                    onUpdate={async (data) => { await updateTask({ id: task._id, ...data }); setEditingId(null); }}
+                    onDelete={async () => { await removeTask({ id: task._id }); }}
+                  />
+                ))
+              )}
             </div>
-          ) : filteredTasks.length === 0 ? (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <p className="text-muted-foreground">Geen taken gevonden</p>
-              </CardContent>
-            </Card>
-          ) : (
-            filteredTasks.map((task) => (
-              <TaskRow
-                key={task._id}
-                task={task}
-                isEditing={editingId === task._id}
-                onEdit={() =>
-                  setEditingId(editingId === task._id ? null : task._id)
-                }
-                onStatusChange={async (status: TaskStatus) => {
-                  await updateTask({ id: task._id, status });
-                }}
-                onUpdate={async (data) => {
-                  await updateTask({ id: task._id, ...data });
-                  setEditingId(null);
-                }}
-                onDelete={async () => {
-                  await removeTask({ id: task._id });
-                }}
-              />
-            ))
-          )}
-        </div>
+          </SortableContext>
+
+          <DragOverlay dropAnimation={{ duration: 150, easing: "ease" }}>
+            {activeDragTask && (
+              <div className="opacity-90 scale-[1.02] shadow-2xl shadow-violet-500/20 rounded-lg">
+                <TaskRowDisplay task={activeDragTask} now={now} />
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
       ) : (
         <KanbanBoard
           tasks={tasks}
-          onStatusChange={async (id, status) => {
-            await updateTask({ id: id as any, status });
-          }}
-          onDelete={async (id) => {
-            await removeTask({ id: id as any });
-          }}
+          now={now}
+          onStatusChange={async (id, status) => { await updateTask({ id, status }); }}
+          onDelete={async (id) => { await removeTask({ id }); }}
         />
       )}
     </div>
   );
 }
 
-// --- Sub-components ---
+// ─── Task row (non-draggable display, used in DragOverlay) ────────────────────
 
-function KanbanBoard({
-  tasks,
-  onStatusChange,
-  onDelete,
-}: {
-  tasks: TaskData[] | undefined;
-  onStatusChange: (id: string, status: TaskStatus) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
-}) {
-  if (!tasks) {
-    return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {BOARD_COLUMNS.map((col) => (
-          <div key={col} className="h-96 rounded-lg bg-card animate-pulse border border-border/30" />
-        ))}
-      </div>
-    );
-  }
-
-  const grouped = BOARD_COLUMNS.reduce(
-    (acc, status) => {
-      acc[status] = tasks.filter((t) => t.status === status);
-      return acc;
-    },
-    {} as Record<TaskStatus, TaskData[]>
-  );
-
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-      {BOARD_COLUMNS.map((status) => {
-        const conf = STATUS_CONFIG[status];
-        const columnTasks = grouped[status] || [];
-
-        return (
-          <div key={status} className="space-y-3">
-            {/* Column header */}
-            <div className={`flex items-center justify-between px-1`}>
-              <div className="flex items-center gap-2">
-                <div className={`h-2.5 w-2.5 rounded-full ${
-                  status === "open" ? "bg-blue-500" :
-                  status === "in_progress" ? "bg-amber-500" :
-                  status === "done" ? "bg-emerald-500" : "bg-neutral-500"
-                }`} />
-                <span className={`text-sm font-semibold ${conf.color}`}>
-                  {conf.label}
-                </span>
-              </div>
-              <span className="text-xs text-muted-foreground bg-accent/50 rounded-full px-2 py-0.5">
-                {columnTasks.length}
-              </span>
-            </div>
-
-            {/* Column body */}
-            <div className={`space-y-2 min-h-[200px] rounded-lg border border-border/20 bg-card/30 p-2`}>
-              {columnTasks.length === 0 ? (
-                <div className="flex items-center justify-center h-[180px]">
-                  <p className="text-xs text-muted-foreground/40">Geen taken</p>
-                </div>
-              ) : (
-                columnTasks.map((task) => (
-                  <KanbanCard
-                    key={task._id}
-                    task={task}
-                    onStatusChange={onStatusChange}
-                    onDelete={onDelete}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function KanbanCard({
-  task,
-  onStatusChange,
-  onDelete,
-}: {
-  task: TaskData;
-  onStatusChange: (id: string, status: TaskStatus) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
-}) {
+function TaskRowDisplay({ task, now }: { task: TaskData; now: number }) {
+  const statusConf = STATUS_CONFIG[task.status];
   const prioConf = PRIORITY_CONFIG[task.priority];
-
-  // Determine available status transitions
-  const transitions: { label: string; status: TaskStatus }[] = [];
-  if (task.status !== "in_progress" && task.status !== "done")
-    transitions.push({ label: "Start", status: "in_progress" });
-  if (task.status !== "done")
-    transitions.push({ label: "Klaar", status: "done" });
-  if (task.status !== "open" && task.status !== "cancelled")
-    transitions.push({ label: "Heropen", status: "open" });
-  if (task.status !== "cancelled")
-    transitions.push({ label: "Annuleer", status: "cancelled" });
-
   return (
-    <div className="group rounded-lg border border-border/40 bg-card p-3 space-y-2 transition-all hover:border-violet-500/30 hover:shadow-[0_0_12px_rgba(139,92,246,0.1)]">
-      {/* Top row: priority + assignee */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <div className={`h-2 w-2 rounded-full ${prioConf.dot}`} title={prioConf.label} />
-          <span className="text-[10px] text-muted-foreground">{prioConf.label}</span>
+    <div className={`rounded-lg border bg-card px-3 py-3 sm:px-4`}>
+      <div className="flex items-start gap-3">
+        <div className={`flex-shrink-0 mt-1.5 h-5 w-5 rounded-full border-2 ${
+          task.status === "done" ? "bg-emerald-500 border-emerald-500" :
+          task.status === "in_progress" ? "border-amber-500 bg-amber-500/30" :
+          "border-muted-foreground/40"
+        }`} />
+        <div className={`flex-shrink-0 mt-2 h-2 w-2 rounded-full ${prioConf.dot}`} />
+        <div className="flex-1 min-w-0">
+          <span className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
+            {task.name}
+          </span>
+          <TimeTracking task={task} now={now} />
         </div>
-        {task.assignee && (
-          <span className="text-[10px] text-muted-foreground bg-accent/50 rounded px-1.5 py-0.5">
-            {task.assignee === "marten" ? "Marten" : task.assignee}
-          </span>
-        )}
-      </div>
-
-      {/* Title */}
-      <p className={`text-sm font-medium leading-snug ${
-        task.status === "done" ? "line-through text-muted-foreground" : ""
-      }`}>
-        {task.name}
-      </p>
-
-      {/* Description */}
-      {task.description && (
-        <p className="text-xs text-muted-foreground line-clamp-2">
-          {task.description}
-        </p>
-      )}
-
-      {/* Labels + due date */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {task.labels?.map((label) => (
-          <Badge key={label} variant="outline" className="text-[10px] px-1.5 py-0">
-            {label}
-          </Badge>
-        ))}
-        {task.source && (
-          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-            {SOURCE_LABELS[task.source] || task.source}
-          </Badge>
-        )}
-        {task.dueDate && (
-          <span className="text-[10px] text-muted-foreground font-mono ml-auto">
-            {task.dueDate}
-          </span>
-        )}
-      </div>
-
-      {/* Actions (visible on hover) */}
-      <div className="flex gap-1 pt-1 opacity-0 group-hover:opacity-100 transition-opacity border-t border-border/20">
-        {transitions.map((t) => (
-          <button
-            key={t.status}
-            onClick={() => onStatusChange(task._id, t.status)}
-            className="flex-1 text-[10px] py-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
-          >
-            {t.label}
-          </button>
-        ))}
-        <button
-          onClick={() => onDelete(task._id)}
-          className="px-2 py-1 rounded text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
-          title="Verwijderen"
-        >
-          <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-          </svg>
-        </button>
+        <Badge className={`text-[10px] border ${statusConf.bg} ${statusConf.color} flex-shrink-0`}>
+          {statusConf.label}
+        </Badge>
       </div>
     </div>
   );
 }
 
-function StatCard({
-  label,
-  value,
-  color,
-}: {
-  label: string;
-  value: number;
-  color?: string;
-}) {
-  return (
-    <div className="rounded-lg border border-border/30 bg-card px-3 py-2 sm:px-4 sm:py-3">
-      <p className="text-[10px] sm:text-xs text-muted-foreground">{label}</p>
-      <p className={`text-xl sm:text-2xl font-bold ${color || "text-foreground"}`}>
-        {value}
-      </p>
-    </div>
-  );
-}
-
-interface TaskData {
-  _id: string;
-  _creationTime: number;
-  name: string;
-  description?: string;
-  status: TaskStatus;
-  priority: TaskPriority;
-  assignee?: string;
-  source?: string;
-  agentId?: string;
-  dueDate?: string;
-  completedAt?: number;
-  labels?: string[];
-}
+// ─── Task row ─────────────────────────────────────────────────────────────────
 
 function TaskRow({
   task,
+  isDraggable,
+  dragListeners,
+  dragAttributes,
   isEditing,
+  now,
   onEdit,
   onStatusChange,
   onUpdate,
   onDelete,
 }: {
   task: TaskData;
+  isDraggable: boolean;
+  dragListeners?: SyntheticListenerMap;
+  dragAttributes?: DraggableAttributes;
   isEditing: boolean;
+  now: number;
   onEdit: () => void;
   onStatusChange: (status: TaskStatus) => Promise<void>;
   onUpdate: (data: Record<string, unknown>) => Promise<void>;
@@ -492,14 +638,18 @@ function TaskRow({
   return (
     <div className="group">
       <div
-        className={`rounded-lg border bg-card px-3 py-3 sm:px-4 transition-all hover:border-violet-500/30 ${
-          task.status === "done" || task.status === "cancelled"
-            ? "opacity-60"
-            : ""
+        className={`rounded-lg border bg-card px-2 sm:px-3 py-3 transition-all hover:border-violet-500/30 ${
+          task.status === "done" || task.status === "cancelled" ? "opacity-60" : ""
         }`}
       >
-        {/* Top row: status toggle + name + desktop meta */}
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-2">
+          {/* Drag handle */}
+          {isDraggable ? (
+            <DragHandle {...dragListeners} {...dragAttributes} />
+          ) : (
+            <div className="w-2 flex-shrink-0" />
+          )}
+
           {/* Status toggle */}
           <button
             onClick={() => onStatusChange(nextStatus[task.status])}
@@ -513,53 +663,50 @@ function TaskRow({
             title={`${statusConf.label} → ${STATUS_CONFIG[nextStatus[task.status]].label}`}
           >
             {task.status === "done" && (
-              <svg
-                className="h-full w-full text-white p-0.5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth={3}
-              >
+              <svg className="h-full w-full text-white p-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
                 <path d="M5 13l4 4L19 7" />
               </svg>
             )}
           </button>
 
           {/* Priority dot */}
-          <div
-            className={`flex-shrink-0 mt-1.5 h-2 w-2 rounded-full ${prioConf.dot}`}
-            title={prioConf.label}
-          />
+          <div className={`flex-shrink-0 mt-1.5 h-2 w-2 rounded-full ${prioConf.dot}`} title={prioConf.label} />
 
           {/* Content */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span
-                className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}
-              >
+              <span className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
                 {task.name}
               </span>
               {task.labels?.map((label) => (
-                <Badge
-                  key={label}
-                  variant="outline"
-                  className="text-[10px] px-1.5 py-0"
-                >
-                  {label}
-                </Badge>
+                <Badge key={label} variant="outline" className="text-[10px] px-1.5 py-0">{label}</Badge>
               ))}
             </div>
             {task.description && (
-              <p className="text-xs text-muted-foreground truncate mt-0.5">
-                {task.description}
-              </p>
+              <p className="text-xs text-muted-foreground truncate mt-0.5">{task.description}</p>
+            )}
+            
+            {/* Foto thumbnail */}
+            {task.mediaUrl && (
+              <div className="mt-2">
+                <img 
+                  src={task.mediaUrl} 
+                  alt="Taak foto" 
+                  className="h-16 w-auto rounded-md object-cover border border-border/50 cursor-pointer hover:opacity-80 transition-opacity"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    window.open(task.mediaUrl!, '_blank');
+                  }}
+                />
+              </div>
             )}
 
-            {/* Mobile meta row */}
+            {/* Time tracking */}
+            <TimeTracking task={task} now={now} />
+
+            {/* Mobile meta */}
             <div className="flex items-center gap-2 mt-2 flex-wrap sm:hidden">
-              <Badge
-                className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}
-              >
+              <Badge className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}>
                 {statusConf.label}
               </Badge>
               {task.source && (
@@ -568,27 +715,16 @@ function TaskRow({
                 </Badge>
               )}
               {task.dueDate && (
-                <span className="text-[10px] text-muted-foreground font-mono">
-                  {task.dueDate}
-                </span>
+                <span className="text-[10px] text-muted-foreground font-mono">{task.dueDate}</span>
               )}
-              {/* Mobile actions — always visible */}
               <div className="flex gap-1 ml-auto">
-                <button
-                  onClick={onEdit}
-                  className="p-1.5 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground"
-                  title="Bewerken"
-                >
+                <button onClick={onEdit} className="p-1.5 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground" title="Bewerken">
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
                     <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
                   </svg>
                 </button>
-                <button
-                  onClick={onDelete}
-                  className="p-1.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400"
-                  title="Verwijderen"
-                >
+                <button onClick={onDelete} className="p-1.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400" title="Verwijderen">
                   <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
                   </svg>
@@ -597,7 +733,7 @@ function TaskRow({
             </div>
           </div>
 
-          {/* Desktop meta — hidden on mobile */}
+          {/* Desktop meta */}
           <div className="hidden sm:flex items-center gap-3 flex-shrink-0">
             {task.assignee && (
               <span className="text-xs text-muted-foreground">
@@ -605,51 +741,25 @@ function TaskRow({
               </span>
             )}
             {task.source && (
-              <Badge variant="outline" className="text-[10px]">
-                {SOURCE_LABELS[task.source] || task.source}
-              </Badge>
+              <Badge variant="outline" className="text-[10px]">{SOURCE_LABELS[task.source] || task.source}</Badge>
             )}
             {task.dueDate && (
-              <span className="text-xs text-muted-foreground font-mono">
-                {task.dueDate}
-              </span>
+              <span className="text-xs text-muted-foreground font-mono">{task.dueDate}</span>
             )}
-            <Badge
-              className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}
-            >
+            <Badge className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}>
               {statusConf.label}
             </Badge>
 
-            {/* Desktop actions — hover */}
+            {/* Desktop actions */}
             <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button
-                onClick={onEdit}
-                className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground"
-                title="Bewerken"
-              >
-                <svg
-                  className="h-3.5 w-3.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
+              <button onClick={onEdit} className="p-1 rounded hover:bg-accent/50 text-muted-foreground hover:text-foreground" title="Bewerken">
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
                   <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
                 </svg>
               </button>
-              <button
-                onClick={onDelete}
-                className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400"
-                title="Verwijderen"
-              >
-                <svg
-                  className="h-3.5 w-3.5"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                >
+              <button onClick={onDelete} className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400" title="Verwijderen">
+                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
                 </svg>
               </button>
@@ -665,10 +775,324 @@ function TaskRow({
   );
 }
 
+// ─── Stat card ────────────────────────────────────────────────────────────────
+
+function StatCard({ label, value, color }: { label: string; value: number; color?: string }) {
+  return (
+    <div className="rounded-lg border border-border/30 bg-card px-3 py-2 sm:px-4 sm:py-3">
+      <p className="text-[10px] sm:text-xs text-muted-foreground">{label}</p>
+      <p className={`text-xl sm:text-2xl font-bold ${color || "text-foreground"}`}>{value}</p>
+    </div>
+  );
+}
+
+// ─── Kanban board ─────────────────────────────────────────────────────────────
+
+function KanbanBoard({
+  tasks,
+  now,
+  onStatusChange,
+  onDelete,
+}: {
+  tasks: TaskData[] | undefined;
+  now: number;
+  onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
+  onDelete: (id: Id<"tasks">) => Promise<void>;
+}) {
+  const [activeDragId, setActiveDragId] = useState<Id<"tasks"> | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
+  );
+
+  if (!tasks) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        {BOARD_COLUMNS.map((col) => (
+          <div key={col} className="h-96 rounded-lg bg-card animate-pulse border border-border/30" />
+        ))}
+      </div>
+    );
+  }
+
+  const grouped = BOARD_COLUMNS.reduce((acc, status) => {
+    acc[status] = tasks.filter((t) => t.status === status);
+    return acc;
+  }, {} as Record<TaskStatus, TaskData[]>);
+
+  const activeDragTask = activeDragId ? tasks.find((t) => t._id === activeDragId) : null;
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveDragId(event.active.id as Id<"tasks">);
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    setActiveDragId(null);
+    if (!over || !tasks) return;
+    const newStatus = over.id as TaskStatus;
+    const task = tasks.find((t) => t._id === active.id);
+    if (task && task.status !== newStatus) {
+      onStatusChange(task._id, newStatus);
+    }
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={rectIntersection}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={() => setActiveDragId(null)}
+    >
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+        {BOARD_COLUMNS.map((status) => (
+          <KanbanColumn
+            key={status}
+            status={status}
+            tasks={grouped[status] || []}
+            now={now}
+            isDragging={activeDragId !== null}
+            onStatusChange={onStatusChange}
+            onDelete={onDelete}
+          />
+        ))}
+      </div>
+
+      <DragOverlay dropAnimation={{ duration: 150, easing: "ease" }}>
+        {activeDragTask && (
+          <div className="opacity-90 scale-[1.02] shadow-2xl shadow-violet-500/20 rounded-lg">
+            <KanbanCardContent task={activeDragTask} now={now} />
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+// ─── Kanban column (droppable) ────────────────────────────────────────────────
+
+function KanbanColumn({
+  status,
+  tasks,
+  now,
+  isDragging,
+  onStatusChange,
+  onDelete,
+}: {
+  status: TaskStatus;
+  tasks: TaskData[];
+  now: number;
+  isDragging: boolean;
+  onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
+  onDelete: (id: Id<"tasks">) => Promise<void>;
+}) {
+  const conf = STATUS_CONFIG[status];
+  const { setNodeRef, isOver } = useDroppable({ id: status });
+
+  const dotColor =
+    status === "open" ? "bg-blue-500" :
+    status === "in_progress" ? "bg-amber-500" :
+    status === "done" ? "bg-emerald-500" : "bg-neutral-500";
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between px-1">
+        <div className="flex items-center gap-2">
+          <div className={`h-2.5 w-2.5 rounded-full ${dotColor}`} />
+          <span className={`text-sm font-semibold ${conf.color}`}>{conf.label}</span>
+        </div>
+        <span className="text-xs text-muted-foreground bg-accent/50 rounded-full px-2 py-0.5">
+          {tasks.length}
+        </span>
+      </div>
+
+      <div
+        ref={setNodeRef}
+        className={`space-y-2 min-h-[200px] rounded-lg border p-2 transition-colors duration-150 ${
+          isOver
+            ? "border-violet-500/60 bg-violet-500/8 shadow-[inset_0_0_16px_rgba(139,92,246,0.08)]"
+            : isDragging
+              ? "border-border/40 bg-card/50"
+              : "border-border/20 bg-card/30"
+        }`}
+      >
+        {tasks.length === 0 ? (
+          <div className={`flex items-center justify-center h-[180px] transition-colors ${isOver ? "text-violet-400/60" : ""}`}>
+            <p className={`text-xs ${isOver ? "text-violet-400/60" : "text-muted-foreground/40"}`}>
+              {isOver ? "Loslaten om hier te plaatsen" : "Geen taken"}
+            </p>
+          </div>
+        ) : (
+          tasks.map((task) => (
+            <DraggableKanbanCard
+              key={task._id}
+              task={task}
+              now={now}
+              onStatusChange={onStatusChange}
+              onDelete={onDelete}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Draggable kanban card wrapper ────────────────────────────────────────────
+
+function DraggableKanbanCard({
+  task,
+  now,
+  onStatusChange,
+  onDelete,
+}: {
+  task: TaskData;
+  now: number;
+  onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
+  onDelete: (id: Id<"tasks">) => Promise<void>;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task._id });
+
+  return (
+    <div ref={setNodeRef} style={{ opacity: isDragging ? 0.35 : 1 }}>
+      <KanbanCardContent
+        task={task}
+        now={now}
+        dragListeners={listeners}
+        dragAttributes={attributes}
+        onStatusChange={onStatusChange}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+}
+
+// ─── Kanban card content ──────────────────────────────────────────────────────
+
+function KanbanCardContent({
+  task,
+  now,
+  dragListeners,
+  dragAttributes,
+  onStatusChange,
+  onDelete,
+}: {
+  task: TaskData;
+  now: number;
+  dragListeners?: SyntheticListenerMap;
+  dragAttributes?: DraggableAttributes;
+  onStatusChange?: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
+  onDelete?: (id: Id<"tasks">) => Promise<void>;
+}) {
+  const prioConf = PRIORITY_CONFIG[task.priority];
+
+  const transitions: { label: string; status: TaskStatus }[] = [];
+  if (onStatusChange) {
+    if (task.status !== "in_progress" && task.status !== "done")
+      transitions.push({ label: "Start", status: "in_progress" });
+    if (task.status !== "done")
+      transitions.push({ label: "Klaar", status: "done" });
+    if (task.status !== "open" && task.status !== "cancelled")
+      transitions.push({ label: "Heropen", status: "open" });
+    if (task.status !== "cancelled")
+      transitions.push({ label: "Annuleer", status: "cancelled" });
+  }
+
+  return (
+    <div className="group rounded-lg border border-border/40 bg-card space-y-2 transition-all hover:border-violet-500/30 hover:shadow-[0_0_12px_rgba(139,92,246,0.1)]">
+      {/* Drag handle strip */}
+      <div
+        {...dragListeners}
+        {...dragAttributes}
+        className="flex items-center justify-center pt-2 pb-0 px-3 cursor-grab active:cursor-grabbing touch-none"
+        title="Slepen om van kolom te wisselen"
+      >
+        <svg className="h-3 w-8 text-muted-foreground/20 group-hover:text-muted-foreground/50 transition-colors" fill="currentColor" viewBox="0 0 32 12">
+          <circle cx="8" cy="3" r="1.5" /><circle cx="16" cy="3" r="1.5" /><circle cx="24" cy="3" r="1.5" />
+          <circle cx="8" cy="9" r="1.5" /><circle cx="16" cy="9" r="1.5" /><circle cx="24" cy="9" r="1.5" />
+        </svg>
+      </div>
+
+      <div className="px-3 pb-3 space-y-2">
+        {/* Priority + assignee */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <div className={`h-2 w-2 rounded-full ${prioConf.dot}`} title={prioConf.label} />
+            <span className="text-[10px] text-muted-foreground">{prioConf.label}</span>
+          </div>
+          {task.assignee && (
+            <span className="text-[10px] text-muted-foreground bg-accent/50 rounded px-1.5 py-0.5">
+              {task.assignee === "marten" ? "Marten" : task.assignee}
+            </span>
+          )}
+        </div>
+
+        {/* Title */}
+        <p className={`text-sm font-medium leading-snug ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
+          {task.name}
+        </p>
+
+        {task.description && (
+          <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
+        )}
+
+        <TimeTracking task={task} now={now} />
+
+        {/* Labels + due date */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {task.labels?.map((label) => (
+            <Badge key={label} variant="outline" className="text-[10px] px-1.5 py-0">{label}</Badge>
+          ))}
+          {task.source && (
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+              {SOURCE_LABELS[task.source] || task.source}
+            </Badge>
+          )}
+          {task.dueDate && (
+            <span className="text-[10px] text-muted-foreground font-mono ml-auto">{task.dueDate}</span>
+          )}
+        </div>
+
+        {/* Quick-transition buttons + delete */}
+        {(transitions.length > 0 || onDelete) && (
+          <div className="flex gap-1 pt-1 opacity-0 group-hover:opacity-100 transition-opacity border-t border-border/20">
+            {transitions.map((t) => (
+              <button
+                key={t.status}
+                onClick={() => onStatusChange?.(task._id, t.status)}
+                className="flex-1 text-[10px] py-1 rounded text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
+              >
+                {t.label}
+              </button>
+            ))}
+            {onDelete && (
+              <button
+                onClick={() => onDelete(task._id)}
+                className="px-2 py-1 rounded text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                title="Verwijderen"
+              >
+                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── Create task form ─────────────────────────────────────────────────────────
+
 function CreateTaskForm({
+  generateUploadUrl,
   onSubmit,
   onCancel,
 }: {
+  generateUploadUrl: () => Promise<string>;
   onSubmit: (data: {
     name: string;
     description?: string;
@@ -676,6 +1100,8 @@ function CreateTaskForm({
     assignee?: string;
     dueDate?: string;
     labels?: string[];
+    mediaStorageId?: string;
+    mediaType?: MediaType;
   }) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -685,6 +1111,9 @@ function CreateTaskForm({
   const [assignee, setAssignee] = useState("marten");
   const [dueDate, setDueDate] = useState("");
   const [labelsInput, setLabelsInput] = useState("");
+  const [mediaStorageId, setMediaStorageId] = useState<string | undefined>(undefined);
+  const [mediaType, setMediaType] = useState<MediaType | undefined>(undefined);
+  const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -698,11 +1127,10 @@ function CreateTaskForm({
       assignee: assignee.trim() || undefined,
       dueDate: dueDate || undefined,
       labels: labelsInput.trim()
-        ? labelsInput
-            .split(",")
-            .map((l) => l.trim())
-            .filter(Boolean)
+        ? labelsInput.split(",").map((l) => l.trim()).filter(Boolean)
         : undefined,
+      mediaStorageId,
+      mediaType,
     });
     setSubmitting(false);
   };
@@ -727,9 +1155,7 @@ function CreateTaskForm({
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="text-[11px] sm:text-xs text-muted-foreground">
-                Beschrijving
-              </label>
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Beschrijving</label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -739,9 +1165,7 @@ function CreateTaskForm({
               />
             </div>
             <div>
-              <label className="text-[11px] sm:text-xs text-muted-foreground">
-                Prioriteit
-              </label>
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Prioriteit</label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TaskPriority)}
@@ -753,9 +1177,7 @@ function CreateTaskForm({
               </select>
             </div>
             <div>
-              <label className="text-[11px] sm:text-xs text-muted-foreground">
-                Toegewezen aan
-              </label>
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Toegewezen aan</label>
               <input
                 type="text"
                 value={assignee}
@@ -774,9 +1196,7 @@ function CreateTaskForm({
               />
             </div>
             <div>
-              <label className="text-[11px] sm:text-xs text-muted-foreground">
-                Labels (komma-gescheiden)
-              </label>
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Labels (komma-gescheiden)</label>
               <input
                 type="text"
                 value={labelsInput}
@@ -785,11 +1205,29 @@ function CreateTaskForm({
                 placeholder="werk, pontifexx"
               />
             </div>
+            <div className="sm:col-span-2">
+              <label className="text-[11px] sm:text-xs text-muted-foreground">Foto</label>
+              <div className="mt-1">
+                <MediaUpload
+                  generateUploadUrl={generateUploadUrl}
+                  currentMediaUrl={mediaPreviewUrl}
+                  currentMediaType={mediaType}
+                  onUploaded={(storageId, type) => {
+                    setMediaStorageId(storageId);
+                    setMediaType(type);
+                    setMediaPreviewUrl("uploaded");
+                  }}
+                  onRemove={() => {
+                    setMediaStorageId(undefined);
+                    setMediaType(undefined);
+                    setMediaPreviewUrl(undefined);
+                  }}
+                />
+              </div>
+            </div>
           </div>
           <div className="flex gap-2 justify-end">
-            <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-              Annuleren
-            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Annuleren</Button>
             <Button
               type="submit"
               size="sm"
@@ -804,6 +1242,8 @@ function CreateTaskForm({
     </Card>
   );
 }
+
+// ─── Edit task form ───────────────────────────────────────────────────────────
 
 function EditTaskForm({
   task,
@@ -891,9 +1331,7 @@ function EditTaskForm({
           />
         </div>
         <div className="flex gap-2 justify-end">
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-            Annuleren
-          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Annuleren</Button>
           <Button
             type="submit"
             size="sm"
@@ -904,6 +1342,107 @@ function EditTaskForm({
           </Button>
         </div>
       </form>
+    </div>
+  );
+}
+
+// ─── Media Upload Component ───────────────────────────────────────────────────
+
+function MediaUpload({
+  generateUploadUrl,
+  currentMediaUrl,
+  currentMediaType,
+  onUploaded,
+  onRemove,
+}: {
+  generateUploadUrl: () => Promise<string>;
+  currentMediaUrl?: string;
+  currentMediaType?: MediaType;
+  onUploaded: (storageId: string, mediaType: MediaType) => void;
+  onRemove?: () => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+
+  const handleFile = async (file: File) => {
+    const isImage = file.type.startsWith("image/");
+    const isVideo = file.type.startsWith("video/");
+    if (!isImage && !isVideo) return;
+
+    setUploading(true);
+    try {
+      const uploadUrl = await generateUploadUrl();
+      const result = await fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+      const { storageId } = await result.json();
+      onUploaded(storageId, isVideo ? "video" : "image");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  if (currentMediaUrl) {
+    return (
+      <div className="relative rounded-md border border-border overflow-hidden max-w-xs">
+        {currentMediaType === "video" ? (
+          <video src={currentMediaUrl} className="w-full max-h-40 object-contain bg-black/20" />
+        ) : (
+          <img src={currentMediaUrl} alt="" className="w-full max-h-40 object-cover" />
+        )}
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white hover:bg-red-600 transition-colors"
+          >
+            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`rounded-md border-2 border-dashed transition-colors cursor-pointer px-4 py-6 text-center max-w-xs ${
+        dragOver ? "border-violet-500 bg-violet-500/10" : "border-border hover:border-violet-500/50"
+      }`}
+      onClick={() => fileInputRef.current?.click()}
+      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const file = e.dataTransfer.files[0];
+        if (file) handleFile(file);
+      }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleFile(file);
+        }}
+      />
+      {uploading ? (
+        <p className="text-xs text-violet-400">Uploaden...</p>
+      ) : (
+        <div className="space-y-1">
+          <svg className="h-6 w-6 mx-auto text-muted-foreground/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+            <path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+          <p className="text-xs text-muted-foreground">Klik of sleep een foto/video</p>
+        </div>
+      )}
     </div>
   );
 }
