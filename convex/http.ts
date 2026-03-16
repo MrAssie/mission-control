@@ -30,6 +30,7 @@ http.route({
       labels: body.labels,
       notionUrl: body.notionUrl,
       sourceUrl: body.sourceUrl,
+      sourceDate: body.sourceDate,
     });
 
     return new Response(JSON.stringify({ ok: true, taskId }), {

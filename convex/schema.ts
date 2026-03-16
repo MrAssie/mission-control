@@ -26,6 +26,7 @@ export default defineSchema({
     labels: v.optional(v.array(v.string())),
     notionUrl: v.optional(v.string()), // link to Notion if synced
     sourceUrl: v.optional(v.string()), // link to source (email, meeting notes, etc.)
+    sourceDate: v.optional(v.string()), // when the source was received (e.g. email date), ISO datetime
     mediaStorageId: v.optional(v.id("_storage")), // attached image
     mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   })

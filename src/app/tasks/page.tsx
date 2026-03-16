@@ -63,6 +63,7 @@ interface TaskData {
   labels?: string[];
   notionUrl?: string;
   sourceUrl?: string;
+  sourceDate?: string;
   mediaStorageId?: string;
   mediaType?: MediaType;
   mediaUrl?: string | null;
@@ -89,6 +90,56 @@ const SOURCE_LABELS: Record<string, string> = {
   manual: "Handmatig",
   agent: "Agent",
 };
+
+const SOURCE_ICONS: Record<string, string> = {
+  email: "\u2709\uFE0F",
+  meeting: "\uD83D\uDCC5",
+  agent: "\uD83E\uDD16",
+};
+
+function formatSourceDate(dateStr: string): string {
+  const d = new Date(dateStr);
+  const now = new Date();
+  const isToday = d.toDateString() === now.toDateString();
+  const yesterday = new Date(now); yesterday.setDate(now.getDate() - 1);
+  const isYesterday = d.toDateString() === yesterday.toDateString();
+  const time = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  if (isToday) return `vandaag ${time}`;
+  if (isYesterday) return `gisteren ${time}`;
+  return d.toLocaleDateString("nl-NL", { day: "numeric", month: "short" }) + ` ${time}`;
+}
+
+function SourceBadge({ task, className = "" }: { task: TaskData; className?: string }) {
+  if (!task.source) return null;
+  const label = SOURCE_LABELS[task.source] || task.source;
+  const icon = SOURCE_ICONS[task.source] || "";
+  const dateLabel = task.sourceDate ? formatSourceDate(task.sourceDate) : "";
+  const content = (
+    <>
+      {icon} {label}{dateLabel ? ` · ${dateLabel}` : ""}{task.sourceUrl ? " ↗" : ""}
+    </>
+  );
+  if (task.sourceUrl) {
+    return (
+      <a
+        href={task.sourceUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        title={`Open ${label.toLowerCase()}${dateLabel ? ` (${dateLabel})` : ""}`}
+      >
+        <Badge variant="outline" className={`text-[10px] px-1.5 py-0 cursor-pointer hover:bg-violet-500/20 hover:border-violet-500/50 transition-colors ${className}`}>
+          {content}
+        </Badge>
+      </a>
+    );
+  }
+  return (
+    <Badge variant="outline" className={`text-[10px] px-1.5 py-0 ${className}`}>
+      {content}
+    </Badge>
+  );
+}
 
 const SORT_OPTIONS: { value: SortMode; label: string }[] = [
   { value: "custom", label: "Eigen volgorde" },
@@ -722,11 +773,7 @@ function TaskRow({
               <Badge className={`text-[10px] border ${statusConf.bg} ${statusConf.color}`}>
                 {statusConf.label}
               </Badge>
-              {task.source && (
-                <Badge variant="outline" className="text-[10px]">
-                  {SOURCE_LABELS[task.source] || task.source}
-                </Badge>
-              )}
+              <SourceBadge task={task} />
               {task.dueDate && (
                 <span className="text-[10px] text-muted-foreground font-mono">{task.dueDate}</span>
               )}
@@ -753,9 +800,7 @@ function TaskRow({
                 {task.assignee === "marten" ? "Marten" : task.assignee}
               </span>
             )}
-            {task.source && (
-              <Badge variant="outline" className="text-[10px]">{SOURCE_LABELS[task.source] || task.source}</Badge>
-            )}
+            <SourceBadge task={task} />
             {task.dueDate && (
               <span className="text-xs text-muted-foreground font-mono">{task.dueDate}</span>
             )}
@@ -1109,7 +1154,16 @@ function TaskDetailModal({
                 {task.source && (
                   <div>
                     <p className="text-xs font-medium text-muted-foreground mb-0.5">Bron</p>
-                    <p className="text-sm">{SOURCE_LABELS[task.source] || task.source}</p>
+                    {task.sourceUrl ? (
+                      <a href={task.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-400 hover:text-blue-300 transition-colors inline-flex items-center gap-1">
+                        {SOURCE_ICONS[task.source] || ""} {SOURCE_LABELS[task.source] || task.source} ↗
+                      </a>
+                    ) : (
+                      <p className="text-sm">{SOURCE_ICONS[task.source] || ""} {SOURCE_LABELS[task.source] || task.source}</p>
+                    )}
+                    {task.sourceDate && (
+                      <p className="text-xs text-muted-foreground mt-0.5">Ontvangen: {formatSourceDate(task.sourceDate)}</p>
+                    )}
                   </div>
                 )}
                 {task.dueDate && (
@@ -1460,11 +1514,7 @@ function KanbanCardContent({
           {task.labels?.map((label) => (
             <Badge key={label} variant="outline" className="text-[10px] px-1.5 py-0">{label}</Badge>
           ))}
-          {task.source && (
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-              {SOURCE_LABELS[task.source] || task.source}
-            </Badge>
-          )}
+          <SourceBadge task={task} />
           {task.dueDate && (
             <span className="text-[10px] text-muted-foreground font-mono ml-auto">{task.dueDate}</span>
           )}

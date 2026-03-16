@@ -102,6 +102,7 @@ export const create = mutation({
     labels: v.optional(v.array(v.string())),
     notionUrl: v.optional(v.string()),
     sourceUrl: v.optional(v.string()),
+    sourceDate: v.optional(v.string()),
     mediaStorageId: v.optional(v.id("_storage")),
     mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   },
@@ -118,6 +119,7 @@ export const create = mutation({
       labels: args.labels,
       notionUrl: args.notionUrl,
       sourceUrl: args.sourceUrl,
+      sourceDate: args.sourceDate,
       mediaStorageId: args.mediaStorageId,
       mediaType: args.mediaType,
     });
@@ -144,6 +146,7 @@ export const update = mutation({
     dueDate: v.optional(v.string()),
     labels: v.optional(v.array(v.string())),
     sourceUrl: v.optional(v.string()),
+    sourceDate: v.optional(v.string()),
     mediaStorageId: v.optional(v.id("_storage")),
     mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   },
