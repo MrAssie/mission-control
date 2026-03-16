@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 type Relevance = "high" | "medium" | "low";
-type SourceType = "rss" | "search";
+type SourceType = "rss" | "search" | "x";
 type FeedCategory = "ai" | "eam" | "enterprise" | "tech" | "general";
 type FilterTab = "unread" | "all" | "high" | "rss" | "search";
 
@@ -22,6 +22,7 @@ const RELEVANCE_CONFIG: Record<Relevance, { label: string; color: string; bg: st
 const SOURCE_TYPE_CONFIG: Record<SourceType, { label: string; icon: string; color: string; bg: string }> = {
   rss: { label: "RSS", icon: "\u{1F4E1}", color: "text-cyan-400", bg: "bg-cyan-500/20" },
   search: { label: "Search", icon: "\u{1F50D}", color: "text-violet-400", bg: "bg-violet-500/20" },
+  x: { label: "X", icon: "\u{1D54F}", color: "text-neutral-400", bg: "bg-neutral-500/20" },
 };
 
 const CATEGORY_CONFIG: Record<FeedCategory, { label: string; color: string }> = {

@@ -25,6 +25,7 @@ export default defineSchema({
     sortOrder: v.optional(v.number()), // for custom drag ordering
     labels: v.optional(v.array(v.string())),
     notionUrl: v.optional(v.string()), // link to Notion if synced
+    sourceUrl: v.optional(v.string()), // link to source (email, meeting notes, etc.)
     mediaStorageId: v.optional(v.id("_storage")), // attached image
     mediaType: v.optional(v.union(v.literal("image"), v.literal("video"))),
   })

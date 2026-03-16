@@ -1,6 +1,6 @@
 #!/bin/bash
 export PATH="/opt/homebrew/bin:$PATH"
-cd /Users/mrassie1/.openclaw/mission-control
+cd /Users/mrassie1/Projects/mission-control
 
 NEXT_BIN="./node_modules/next/dist/bin/next"
 

@@ -29,6 +29,7 @@ http.route({
       dueDate: body.dueDate,
       labels: body.labels,
       notionUrl: body.notionUrl,
+      sourceUrl: body.sourceUrl,
     });
 
     return new Response(JSON.stringify({ ok: true, taskId }), {

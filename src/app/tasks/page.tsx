@@ -33,6 +33,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { nl } from "date-fns/locale";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,20 +62,10 @@ interface TaskData {
   sortOrder?: number;
   labels?: string[];
   notionUrl?: string;
+  sourceUrl?: string;
   mediaStorageId?: string;
   mediaType?: MediaType;
   mediaUrl?: string | null;
-}
-  priority: TaskPriority;
-  assignee?: string;
-  source?: string;
-  agentId?: string;
-  dueDate?: string;
-  startedAt?: number;
-  completedAt?: number;
-  sortOrder?: number;
-  labels?: string[];
-  notionUrl?: string;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -270,6 +263,7 @@ function SortableTaskRow({
   onStatusChange,
   onUpdate,
   onDelete,
+  onTaskClick,
 }: {
   task: TaskData;
   isDraggable: boolean;
@@ -279,6 +273,7 @@ function SortableTaskRow({
   onStatusChange: (status: TaskStatus) => Promise<void>;
   onUpdate: (data: Record<string, unknown>) => Promise<void>;
   onDelete: () => Promise<void>;
+  onTaskClick?: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task._id,
@@ -304,6 +299,7 @@ function SortableTaskRow({
         onStatusChange={onStatusChange}
         onUpdate={onUpdate}
         onDelete={onDelete}
+        onTaskClick={onTaskClick}
       />
     </div>
   );
@@ -344,12 +340,13 @@ export default function TasksPage() {
 // ─── Tasks content ────────────────────────────────────────────────────────────
 
 function TasksContent() {
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [viewMode, setViewMode] = useState<ViewMode>("board");
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("all");
   const [sortMode, setSortMode] = useState<SortMode>("priority");
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<Id<"tasks"> | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<Id<"tasks"> | null>(null);
 
   const now = useNow(30_000);
 
@@ -360,7 +357,7 @@ function TasksContent() {
   const updateTask = useMutation(api.tasks.update);
   const removeTask = useMutation(api.tasks.remove);
   const reorderTasks = useMutation(api.tasks.reorder);
-  const generateUploadUrl = useMutation(api.storage.generateUploadUrl);
+  const generateUploadUrl = useMutation(api.content.generateUploadUrl);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -505,7 +502,7 @@ function TasksContent() {
       {showCreateForm && (
         <CreateTaskForm
           generateUploadUrl={generateUploadUrl}
-          onSubmit={async (data) => { await createTask(data); setShowCreateForm(false); }}
+          onSubmit={async (data) => { await createTask({ ...data, mediaStorageId: data.mediaStorageId as Id<"_storage"> | undefined }); setShowCreateForm(false); }}
           onCancel={() => setShowCreateForm(false)}
         />
       )}
@@ -546,6 +543,7 @@ function TasksContent() {
                     onStatusChange={async (status) => { await updateTask({ id: task._id, status }); }}
                     onUpdate={async (data) => { await updateTask({ id: task._id, ...data }); setEditingId(null); }}
                     onDelete={async () => { await removeTask({ id: task._id }); }}
+                    onTaskClick={() => setSelectedTaskId(task._id)}
                   />
                 ))
               )}
@@ -566,6 +564,19 @@ function TasksContent() {
           now={now}
           onStatusChange={async (id, status) => { await updateTask({ id, status }); }}
           onDelete={async (id) => { await removeTask({ id }); }}
+          onTaskClick={setSelectedTaskId}
+        />
+      )}
+
+      {/* Task detail modal */}
+      {selectedTaskId && tasks && (
+        <TaskDetailModal
+          task={tasks.find((t) => t._id === selectedTaskId) ?? null}
+          now={now}
+          onClose={() => setSelectedTaskId(null)}
+          onUpdate={async (data) => { await updateTask({ id: selectedTaskId, ...data }); }}
+          onDelete={async () => { await removeTask({ id: selectedTaskId }); setSelectedTaskId(null); }}
+          generateUploadUrl={generateUploadUrl}
         />
       )}
     </div>
@@ -613,6 +624,7 @@ function TaskRow({
   onStatusChange,
   onUpdate,
   onDelete,
+  onTaskClick,
 }: {
   task: TaskData;
   isDraggable: boolean;
@@ -624,6 +636,7 @@ function TaskRow({
   onStatusChange: (status: TaskStatus) => Promise<void>;
   onUpdate: (data: Record<string, unknown>) => Promise<void>;
   onDelete: () => Promise<void>;
+  onTaskClick?: () => void;
 }) {
   const statusConf = STATUS_CONFIG[task.status];
   const prioConf = PRIORITY_CONFIG[task.priority];
@@ -673,7 +686,7 @@ function TaskRow({
           <div className={`flex-shrink-0 mt-1.5 h-2 w-2 rounded-full ${prioConf.dot}`} title={prioConf.label} />
 
           {/* Content */}
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0 cursor-pointer" onClick={onTaskClick}>
             <div className="flex items-center gap-2 flex-wrap">
               <span className={`text-sm font-medium ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
                 {task.name}
@@ -786,6 +799,395 @@ function StatCard({ label, value, color }: { label: string; value: number; color
   );
 }
 
+// ─── Task detail modal ────────────────────────────────────────────────────────
+
+function DatePickerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const selected = value ? new Date(value + "T00:00:00") : undefined;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-left flex items-center justify-between hover:border-violet-500/50 transition-colors"
+        >
+          <span className={value ? "" : "text-muted-foreground"}>
+            {value ? new Date(value + "T00:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" }) : "Kies datum..."}
+          </span>
+          <svg className="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <path d="M16 2v4M8 2v4M3 10h18" />
+          </svg>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <Calendar
+          mode="single"
+          selected={selected}
+          onSelect={(date) => {
+            if (date) {
+              const y = date.getFullYear();
+              const m = String(date.getMonth() + 1).padStart(2, "0");
+              const d = String(date.getDate()).padStart(2, "0");
+              onChange(`${y}-${m}-${d}`);
+            } else {
+              onChange("");
+            }
+            setOpen(false);
+          }}
+          locale={nl}
+          initialFocus
+        />
+        {value && (
+          <div className="border-t px-3 py-2">
+            <button onClick={() => { onChange(""); setOpen(false); }} className="text-xs text-muted-foreground hover:text-red-400 transition-colors">
+              Datum wissen
+            </button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function TaskDetailModal({
+  task,
+  now,
+  onClose,
+  onUpdate,
+  onDelete,
+  generateUploadUrl,
+}: {
+  task: TaskData | null;
+  now: number;
+  onClose: () => void;
+  onUpdate: (data: Record<string, unknown>) => Promise<void>;
+  onDelete: () => Promise<void>;
+  generateUploadUrl: () => Promise<string>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editPriority, setEditPriority] = useState<TaskPriority>("medium");
+  const [editStatus, setEditStatus] = useState<TaskStatus>("open");
+  const [editAssignee, setEditAssignee] = useState("");
+  const [editDueDate, setEditDueDate] = useState("");
+  const [editSourceUrl, setEditSourceUrl] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [mediaStorageId, setMediaStorageId] = useState<string | undefined>(undefined);
+  const [mediaType, setMediaType] = useState<MediaType | undefined>(undefined);
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { if (editing) setEditing(false); else onClose(); }
+    };
+    document.addEventListener("keydown", handleEsc);
+    return () => document.removeEventListener("keydown", handleEsc);
+  }, [onClose, editing]);
+
+  function startEditing() {
+    if (!task) return;
+    setEditName(task.name);
+    setEditDesc(task.description || "");
+    setEditPriority(task.priority);
+    setEditStatus(task.status);
+    setEditAssignee(task.assignee || "");
+    setEditDueDate(task.dueDate || "");
+    setEditSourceUrl(task.sourceUrl || "");
+    setMediaStorageId(undefined);
+    setMediaType(undefined);
+    setEditing(true);
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    const data: Record<string, unknown> = {
+      name: editName.trim(),
+      description: editDesc.trim() || undefined,
+      priority: editPriority,
+      status: editStatus,
+      assignee: editAssignee.trim() || undefined,
+      dueDate: editDueDate || undefined,
+      sourceUrl: editSourceUrl.trim() || undefined,
+    };
+    if (mediaStorageId) {
+      data.mediaStorageId = mediaStorageId;
+      data.mediaType = mediaType;
+    }
+    await onUpdate(data);
+    setSaving(false);
+    setEditing(false);
+  }
+
+  if (!task) return null;
+
+  const statusConf = STATUS_CONFIG[task.status];
+  const prioConf = PRIORITY_CONFIG[task.priority];
+  const created = new Date(task._creationTime);
+
+  const transitions: { label: string; status: TaskStatus }[] = [];
+  if (task.status !== "in_progress" && task.status !== "done")
+    transitions.push({ label: "Start", status: "in_progress" });
+  if (task.status !== "done")
+    transitions.push({ label: "Afronden", status: "done" });
+  if (task.status !== "open" && task.status !== "cancelled")
+    transitions.push({ label: "Heropen", status: "open" });
+  if (task.status !== "cancelled")
+    transitions.push({ label: "Annuleer", status: "cancelled" });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+
+      {/* Modal */}
+      <div
+        className="relative w-full max-w-3xl mx-4 max-h-[92vh] overflow-y-auto rounded-xl border border-border/50 bg-card shadow-2xl shadow-violet-500/10"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-border/30 bg-card/95 backdrop-blur-sm px-6 py-5">
+          <div className="flex-1 min-w-0">
+            {editing ? (
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full text-xl font-semibold bg-transparent border-b border-violet-500/50 focus:border-violet-500 outline-none pb-1"
+                autoFocus
+              />
+            ) : (
+              <>
+                <div className="flex items-center gap-2 mb-2">
+                  <Badge className={`text-xs border ${statusConf.bg} ${statusConf.color}`}>
+                    {statusConf.label}
+                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    <div className={`h-2.5 w-2.5 rounded-full ${prioConf.dot}`} />
+                    <span className="text-xs text-muted-foreground">{prioConf.label} prioriteit</span>
+                  </div>
+                </div>
+                <h2 className={`text-xl font-semibold leading-snug ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
+                  {task.name}
+                </h2>
+              </>
+            )}
+          </div>
+          <button onClick={onClose} className="p-2 rounded-lg hover:bg-accent/50 text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div className="px-6 py-5 space-y-5">
+          {editing ? (
+            /* ── Edit mode ── */
+            <div className="space-y-5">
+              <div>
+                <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Beschrijving</label>
+                <textarea
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-violet-500 focus:outline-none min-h-[120px]"
+                  placeholder="Beschrijving..."
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Status</label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as TaskStatus)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="open">Open</option>
+                    <option value="in_progress">Bezig</option>
+                    <option value="done">Klaar</option>
+                    <option value="cancelled">Geannuleerd</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Prioriteit</label>
+                  <select
+                    value={editPriority}
+                    onChange={(e) => setEditPriority(e.target.value as TaskPriority)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="high">Hoog</option>
+                    <option value="medium">Midden</option>
+                    <option value="low">Laag</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Toegewezen aan</label>
+                  <input
+                    type="text"
+                    value={editAssignee}
+                    onChange={(e) => setEditAssignee(e.target.value)}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                    placeholder="bijv. marten"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Deadline</label>
+                  <DatePickerField value={editDueDate} onChange={setEditDueDate} />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Bron link (email, meeting, etc.)</label>
+                <input
+                  type="url"
+                  value={editSourceUrl}
+                  onChange={(e) => setEditSourceUrl(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  placeholder="https://mail.google.com/..."
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-muted-foreground mb-1.5 block">Bestand toevoegen</label>
+                <MediaUpload
+                  generateUploadUrl={generateUploadUrl}
+                  currentMediaUrl={task.mediaUrl ?? undefined}
+                  currentMediaType={task.mediaType}
+                  onUploaded={(id, type) => { setMediaStorageId(id); setMediaType(type); }}
+                />
+              </div>
+
+              <div className="flex gap-2 justify-end pt-3 border-t border-border/30">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>Annuleren</Button>
+                <Button
+                  size="sm"
+                  disabled={!editName.trim() || saving}
+                  className="bg-violet-600 hover:bg-violet-500 text-white"
+                  onClick={handleSave}
+                >
+                  {saving ? "Opslaan..." : "Opslaan"}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            /* ── View mode ── */
+            <>
+              {/* Description */}
+              {task.description && (
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Beschrijving</p>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{task.description}</p>
+                </div>
+              )}
+
+              {/* Media */}
+              {task.mediaUrl && (
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Bijlage</p>
+                  {task.mediaType === "video" ? (
+                    <video src={task.mediaUrl} controls className="max-w-full rounded-lg border border-border/50" />
+                  ) : (
+                    <img
+                      src={task.mediaUrl}
+                      alt="Taak bijlage"
+                      className="max-w-full max-h-80 rounded-lg border border-border/50 cursor-pointer hover:opacity-90 transition-opacity"
+                      onClick={() => window.open(task.mediaUrl!, "_blank")}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Meta grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                {task.assignee && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-0.5">Toegewezen aan</p>
+                    <p className="text-sm">{task.assignee === "marten" ? "Marten" : task.assignee}</p>
+                  </div>
+                )}
+                {task.source && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-0.5">Bron</p>
+                    <p className="text-sm">{SOURCE_LABELS[task.source] || task.source}</p>
+                  </div>
+                )}
+                {task.dueDate && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-0.5">Deadline</p>
+                    <p className="text-sm">{new Date(task.dueDate + "T00:00:00").toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })}</p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-0.5">Aangemaakt</p>
+                  <p className="text-sm">{created.toLocaleDateString("nl-NL", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+                </div>
+              </div>
+
+              <TimeTracking task={task} now={now} />
+
+              {/* Labels */}
+              {task.labels && task.labels.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1.5">Labels</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {task.labels.map((label) => (
+                      <Badge key={label} variant="outline" className="text-xs">{label}</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Links */}
+              {(task.sourceUrl || task.notionUrl) && (
+                <div className="flex flex-wrap gap-3">
+                  {task.sourceUrl && (
+                    <a href={task.sourceUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-blue-400 hover:text-blue-300 transition-colors">
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                        <path d="M22 6l-10 7L2 6" />
+                      </svg>
+                      {task.source === "email" ? "Open email" : "Open bron"}
+                    </a>
+                  )}
+                  {task.notionUrl && (
+                    <a href={task.notionUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-violet-400 hover:text-violet-300 transition-colors">
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                      </svg>
+                      Openen in Notion
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="flex flex-wrap gap-2 pt-3 border-t border-border/30">
+                {transitions.map((t) => (
+                  <button
+                    key={t.status}
+                    onClick={() => onUpdate({ status: t.status })}
+                    className="px-3 py-1.5 text-xs rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                <div className="flex-1" />
+                <button onClick={startEditing} className="px-3 py-1.5 text-xs rounded-md border border-violet-500/30 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 transition-colors">
+                  Bewerken
+                </button>
+                <button onClick={onDelete} className="px-3 py-1.5 text-xs rounded-md border border-red-500/30 text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors">
+                  Verwijderen
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Kanban board ─────────────────────────────────────────────────────────────
 
 function KanbanBoard({
@@ -793,11 +1195,13 @@ function KanbanBoard({
   now,
   onStatusChange,
   onDelete,
+  onTaskClick,
 }: {
   tasks: TaskData[] | undefined;
   now: number;
   onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
   onDelete: (id: Id<"tasks">) => Promise<void>;
+  onTaskClick?: (id: Id<"tasks">) => void;
 }) {
   const [activeDragId, setActiveDragId] = useState<Id<"tasks"> | null>(null);
 
@@ -856,6 +1260,7 @@ function KanbanBoard({
             isDragging={activeDragId !== null}
             onStatusChange={onStatusChange}
             onDelete={onDelete}
+            onTaskClick={onTaskClick}
           />
         ))}
       </div>
@@ -880,6 +1285,7 @@ function KanbanColumn({
   isDragging,
   onStatusChange,
   onDelete,
+  onTaskClick,
 }: {
   status: TaskStatus;
   tasks: TaskData[];
@@ -887,6 +1293,7 @@ function KanbanColumn({
   isDragging: boolean;
   onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
   onDelete: (id: Id<"tasks">) => Promise<void>;
+  onTaskClick?: (id: Id<"tasks">) => void;
 }) {
   const conf = STATUS_CONFIG[status];
   const { setNodeRef, isOver } = useDroppable({ id: status });
@@ -932,6 +1339,7 @@ function KanbanColumn({
               now={now}
               onStatusChange={onStatusChange}
               onDelete={onDelete}
+              onTaskClick={onTaskClick}
             />
           ))
         )}
@@ -947,11 +1355,13 @@ function DraggableKanbanCard({
   now,
   onStatusChange,
   onDelete,
+  onTaskClick,
 }: {
   task: TaskData;
   now: number;
   onStatusChange: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
   onDelete: (id: Id<"tasks">) => Promise<void>;
+  onTaskClick?: (id: Id<"tasks">) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task._id });
 
@@ -964,6 +1374,7 @@ function DraggableKanbanCard({
         dragAttributes={attributes}
         onStatusChange={onStatusChange}
         onDelete={onDelete}
+        onTaskClick={onTaskClick}
       />
     </div>
   );
@@ -978,6 +1389,7 @@ function KanbanCardContent({
   dragAttributes,
   onStatusChange,
   onDelete,
+  onTaskClick,
 }: {
   task: TaskData;
   now: number;
@@ -985,6 +1397,7 @@ function KanbanCardContent({
   dragAttributes?: DraggableAttributes;
   onStatusChange?: (id: Id<"tasks">, status: TaskStatus) => Promise<void>;
   onDelete?: (id: Id<"tasks">) => Promise<void>;
+  onTaskClick?: (id: Id<"tasks">) => void;
 }) {
   const prioConf = PRIORITY_CONFIG[task.priority];
 
@@ -1030,13 +1443,15 @@ function KanbanCardContent({
         </div>
 
         {/* Title */}
-        <p className={`text-sm font-medium leading-snug ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
-          {task.name}
-        </p>
+        <div className={onTaskClick ? "cursor-pointer" : ""} onClick={() => onTaskClick?.(task._id)}>
+          <p className={`text-sm font-medium leading-snug ${task.status === "done" ? "line-through text-muted-foreground" : ""}`}>
+            {task.name}
+          </p>
 
-        {task.description && (
-          <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
-        )}
+          {task.description && (
+            <p className="text-xs text-muted-foreground line-clamp-2 mt-1">{task.description}</p>
+          )}
+        </div>
 
         <TimeTracking task={task} now={now} />
 
